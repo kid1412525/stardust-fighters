@@ -11,7 +11,8 @@ GitHub の **Releases** ページからお使いの OS 用の zip をダウン�
 - **macOS**: `StardustFighters-macOS.zip` を展開して `StardustFighters.app` を開く。
   初回に「開発元を確認できません」と出たら、アプリを右クリック →「開く」。それでも開けない場合はターミナルで
   `xattr -cr StardustFighters.app` を実行してからもう一度開く。
-- **Windows**（配布されている場合）: `StardustFighters-Windows.zip` を展開して `StardustFighters.exe` を実行。
+- **Windows**（64bit）: `StardustFighters-Windows.zip` を展開して、フォルダ内の `StardustFighters.exe` を実行。
+  （Windows 版は Mac 上でビルドしたもので、実機での動作確認はまだです。）
   「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」。
 
 ## 遊び方
@@ -44,7 +45,10 @@ Builds/StardustFighters.app/Contents/MacOS/"Stardust Fighters" -mute
 ## ビルド
 
 ```sh
-./build.sh          # → Builds/StardustFighters.app
+./build.sh          # → Builds/StardustFighters.app（macOS）
+# Windows 版（Unity の Windows Build Support が必要）
+/Applications/Unity/Hub/Editor/6000.5.9f1/Unity.app/Contents/MacOS/Unity -batchmode -quit -projectPath . \
+  -buildTarget Win64 -executeMethod Star.EditorTools.Build.Windows -logFile Logs/build_win.log
 ```
 
 Unity 6000.5.9f1。シーンは空で、`Assets/Scripts/Visual/Boot.cs` がすべてをコードから組み立てます。

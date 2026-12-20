@@ -1,6 +1,7 @@
 // Project setup and build entry points, runnable from the menu (Stardust/…) or headless:
 //   Unity -batchmode -quit -projectPath . -executeMethod Star.EditorTools.ProjectSetup.Run
 //   Unity -batchmode -quit -projectPath . -executeMethod Star.EditorTools.Build.Mac
+//   Unity -batchmode -quit -projectPath . -executeMethod Star.EditorTools.Build.Windows   (needs the Windows build support module)
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -95,6 +96,24 @@ namespace Star.EditorTools
                 scenes = new[] { ProjectSetup.ScenePath },
                 locationPathName = "Builds/StardustFighters.app",
                 target = BuildTarget.StandaloneOSX,
+                options = BuildOptions.None,
+            };
+            BuildReport report = BuildPipeline.BuildPlayer(opts);
+            BuildSummary s = report.summary;
+            Debug.Log("[Stardust] build " + s.result + " — " + (s.totalSize / (1024 * 1024)) + " MB, " + s.totalErrors + " errors, " + s.totalWarnings + " warnings → " + s.outputPath);
+            if (s.result != BuildResult.Succeeded && Application.isBatchMode) EditorApplication.Exit(1);
+        }
+
+        [MenuItem("Stardust/Build Windows")]
+        public static void Windows()
+        {
+            ProjectSetup.Run();
+            Directory.CreateDirectory("Builds/Windows");
+            var opts = new BuildPlayerOptions
+            {
+                scenes = new[] { ProjectSetup.ScenePath },
+                locationPathName = "Builds/Windows/StardustFighters.exe",
+                target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.None,
             };
             BuildReport report = BuildPipeline.BuildPlayer(opts);
