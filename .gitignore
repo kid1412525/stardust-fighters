@@ -1,0 +1,22 @@
+# Unity
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/Builds/
+/UserSettings/
+/MemoryCaptures/
+*.csproj
+*.sln
+*.slnx
+*.user
+.vscode/
+.DS_Store
+
+# tools
+.venv/
+__pycache__/
+*.pyc
+Tools/check/**/bin/
+Tools/check/**/obj/
+Tools/check/out/

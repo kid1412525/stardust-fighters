@@ -1,0 +1,54 @@
+{
+"name": "R_Fighter",
+"team": "R",
+"cls": "Fighter",
+"length": 14.6,
+"radius": 0,
+"points": [
+{
+"kind": "Engine",
+"pos": [
+-0.0,
+-1.0,
+-3.6
+],
+"up": [
+0,
+1,
+0
+],
+"fwd": [
+0,
+0,
+-1
+],
+"arc": 180,
+"size": 0.44,
+"model": "",
+"scale": 1
+},
+{
+"kind": "Engine",
+"pos": [
+-0.0,
+0.4,
+-7.3
+],
+"up": [
+0,
+1,
+0
+],
+"fwd": [
+0,
+0,
+-1
+],
+"arc": 180,
+"size": 0.36,
+"model": "",
+"scale": 1
+}
+],
+"hull": []
+}

@@ -1,0 +1,101 @@
+/* 星屑ファイターズ — UI. Panel is 1080 units tall. */
+.root { position: absolute; left: 0; top: 0; right: 0; bottom: 0; color: rgb(214, 236, 255); font-size: 22px; }
+.fill { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.center { align-items: center; justify-content: center; }
+.dim { background-color: rgba(2, 5, 12, 0.72); }
+.row { flex-direction: row; align-items: center; }
+.col { flex-direction: column; }
+.grow { flex-grow: 1; }
+
+.panel { background-color: rgba(6, 13, 24, 0.88); border-width: 1px; border-color: rgba(120, 205, 255, 0.42); border-radius: 3px; padding: 14px 18px; }
+.cut { border-left-width: 4px; border-left-color: rgb(96, 204, 255); }
+.cap { font-size: 15px; letter-spacing: 3px; color: rgba(150, 205, 240, 0.85); }
+.num { font-size: 30px; color: rgb(232, 246, 255); }
+.small { font-size: 17px; color: rgba(190, 220, 245, 0.9); }
+.jp { font-size: 22px; }
+.amber { color: rgb(255, 196, 92); }
+.red { color: rgb(255, 104, 80); }
+.blue { color: rgb(110, 210, 255); }
+
+/* bars */
+.bar { height: 10px; background-color: rgba(120, 200, 255, 0.14); border-radius: 1px; overflow: hidden; }
+.bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background-color: rgb(96, 204, 255); transform-origin: left; }
+.bar-thin { height: 5px; }
+
+/* HUD blocks */
+.hud-top { position: absolute; top: 22px; left: 0; right: 0; align-items: center; }
+.fleet { flex-direction: row; align-items: center; }
+.fleet-side { width: 420px; }
+.fleet-name { font-size: 19px; letter-spacing: 4px; }
+.pips { flex-direction: row; height: 16px; margin-top: 5px; }
+.pip { width: 26px; height: 9px; margin-right: 5px; background-color: rgb(96, 204, 255); }
+.pip-red { background-color: rgb(255, 96, 72); }
+.pip-off { opacity: 0.16; }
+.clock { width: 220px; align-items: center; }
+.clock-time { font-size: 40px; }
+.mission { font-size: 17px; letter-spacing: 3px; color: rgba(190, 220, 245, 0.85); }
+
+.own { position: absolute; left: 36px; bottom: 34px; width: 430px; }
+.own-name { font-size: 28px; }
+.flagmini { position: absolute; left: 36px; bottom: 272px; width: 300px; }
+.enemyflag { position: absolute; right: 36px; top: 24px; width: 400px; }
+.slots { position: absolute; bottom: 34px; left: 50%; translate: -50% 0; flex-direction: row; }
+.slot { width: 172px; margin: 0 6px; padding: 10px 12px; background-color: rgba(6, 13, 24, 0.88); border-width: 1px; border-color: rgba(120, 205, 255, 0.36); border-radius: 3px; }
+.slot-key { font-size: 26px; width: 34px; color: rgb(255, 196, 92); }
+.slot-name { font-size: 19px; }
+.slot-sub { font-size: 15px; color: rgba(170, 205, 235, 0.85); margin-top: 3px; }
+.slot-dim { opacity: 0.62; }
+.radar { position: absolute; right: 36px; bottom: 34px; width: 250px; height: 250px; }
+.speed { position: absolute; right: 310px; bottom: 34px; width: 150px; align-items: flex-end; }
+
+.hint { position: absolute; bottom: 168px; left: 0; right: 0; align-items: center; }
+.hint-box { padding: 8px 22px; background-color: rgba(6, 13, 24, 0.78); border-width: 1px; border-color: rgba(255, 196, 92, 0.5); color: rgb(255, 226, 170); font-size: 22px; border-radius: 2px; }
+.warn { position: absolute; top: 250px; left: 0; right: 0; align-items: center; }
+.warn-box { padding: 6px 26px; font-size: 26px; letter-spacing: 5px; color: rgb(255, 110, 84); background-color: rgba(40, 4, 2, 0.6); border-width: 1px; border-color: rgba(255, 110, 84, 0.8); }
+.toasts { position: absolute; left: 36px; top: 150px; width: 520px; }
+.toast { font-size: 20px; padding: 5px 12px; margin-bottom: 5px; background-color: rgba(6, 13, 24, 0.7); border-left-width: 3px; border-left-color: rgb(255, 196, 92); align-self: flex-start; }
+.radio { position: absolute; left: 36px; top: 300px; width: 560px; padding: 10px 16px; background-color: rgba(6, 13, 24, 0.74); border-left-width: 4px; border-left-color: rgb(96, 204, 255); }
+.radio-who { font-size: 16px; letter-spacing: 3px; }
+.radio-line { font-size: 23px; white-space: normal; margin-top: 3px; }
+.banner { position: absolute; top: 300px; left: 0; right: 0; align-items: center; }
+.banner-title { font-size: 76px; letter-spacing: 14px; color: rgb(240, 250, 255); text-shadow: 0 0 24px rgba(96, 204, 255, 0.9); }
+.banner-line { height: 2px; width: 760px; background-color: rgba(120, 210, 255, 0.9); margin: 10px 0; }
+.banner-sub { font-size: 26px; letter-spacing: 8px; color: rgba(190, 225, 250, 0.95); }
+.mark { position: absolute; left: 0; top: 0; font-size: 16px; white-space: nowrap; text-shadow: 0 0 5px rgba(0, 0, 0, 0.9); }
+
+/* menus */
+.title-wrap { position: absolute; left: 110px; top: 110px; bottom: 80px; width: 720px; }
+.logo-jp { font-size: 96px; letter-spacing: 6px; color: rgb(244, 250, 255); text-shadow: 0 0 34px rgba(96, 204, 255, 0.75); }
+.logo-en { font-size: 34px; letter-spacing: 19px; color: rgb(110, 210, 255); margin-top: -6px; }
+.logo-sub { font-size: 20px; letter-spacing: 4px; color: rgba(190, 220, 245, 0.8); margin-top: 16px; margin-bottom: 34px; }
+.btn { padding: 11px 20px; margin-bottom: 9px; background-color: rgba(6, 13, 24, 0.74); border-width: 1px; border-color: rgba(120, 205, 255, 0.34); border-left-width: 4px; border-radius: 2px; flex-direction: row; align-items: center; }
+.btn-label { font-size: 25px; }
+.btn.hover { background-color: rgba(40, 110, 160, 0.62); border-color: rgb(150, 225, 255); translate: 8px 0; }
+.btn.off { opacity: 0.38; }
+.btn-wide { width: 640px; }
+.btn-mid { width: 360px; }
+.btn-small { padding: 4px 14px; margin: 0 4px; border-left-width: 1px; }
+.ms-no { font-size: 30px; width: 60px; color: rgb(255, 196, 92); }
+.ms-name { font-size: 25px; }
+.ms-best { font-size: 18px; color: rgba(170, 205, 235, 0.9); }
+.keys { position: absolute; right: 60px; bottom: 50px; width: 560px; }
+.key-line { font-size: 18px; color: rgba(200, 225, 245, 0.9); margin-top: 4px; }
+.sheet { width: 1040px; padding: 34px 44px; background-color: rgba(5, 11, 21, 0.93); border-width: 1px; border-color: rgba(120, 205, 255, 0.5); border-top-width: 4px; border-radius: 3px; }
+.sheet-title { font-size: 50px; letter-spacing: 6px; }
+.sheet-sub { font-size: 21px; letter-spacing: 6px; color: rgb(110, 210, 255); margin-bottom: 16px; }
+.para { font-size: 23px; white-space: normal; margin-top: 8px; color: rgb(214, 232, 248); }
+.rule { height: 1px; background-color: rgba(120, 205, 255, 0.4); margin: 16px 0; }
+.cards { flex-direction: row; margin-top: 18px; }
+.card { width: 330px; height: 400px; margin: 0 12px; padding: 22px; background-color: rgba(6, 14, 26, 0.92); border-width: 1px; border-color: rgba(120, 205, 255, 0.45); border-top-width: 4px; border-radius: 3px; align-items: center; }
+.card.hover { background-color: rgba(30, 86, 130, 0.9); border-color: rgb(170, 232, 255); translate: 0 -10px; }
+.card-glyph { font-size: 96px; color: rgb(255, 204, 110); text-shadow: 0 0 22px rgba(255, 170, 60, 0.7); }
+.card-tag { font-size: 16px; letter-spacing: 5px; color: rgb(110, 210, 255); }
+.card-name { font-size: 30px; margin-top: 6px; }
+.card-desc { font-size: 20px; white-space: normal; -unity-text-align: upper-center; margin-top: 12px; color: rgb(200, 222, 242); }
+.rank { font-size: 190px; color: rgb(255, 204, 110); text-shadow: 0 0 40px rgba(255, 170, 60, 0.8); width: 240px; -unity-text-align: middle-center; }
+.stat { flex-direction: row; justify-content: space-between; width: 520px; margin-top: 7px; }
+.stat-k { font-size: 22px; color: rgba(190, 220, 245, 0.92); }
+.stat-v { font-size: 26px; }
+.set-row { flex-direction: row; align-items: center; margin-top: 8px; width: 640px; }
+.set-k { font-size: 22px; width: 250px; }
+.set-v { font-size: 24px; width: 150px; -unity-text-align: middle-center; }

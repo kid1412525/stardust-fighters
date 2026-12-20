@@ -1,0 +1,32 @@
+{
+"name": "B_Interceptor",
+"team": "B",
+"cls": "Interceptor",
+"length": 13.8,
+"radius": 0,
+"points": [
+{
+"kind": "Engine",
+"pos": [
+-0.0,
+0.1,
+-6.3
+],
+"up": [
+0,
+1,
+0
+],
+"fwd": [
+0,
+0,
+-1
+],
+"arc": 180,
+"size": 0.72,
+"model": "",
+"scale": 1
+}
+],
+"hull": []
+}
