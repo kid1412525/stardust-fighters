@@ -381,9 +381,20 @@ def _base(n):
     return n[:i] if i > 0 and n[i + 1:].isdigit() else n
 
 
-def export_model(name, objs, path, ao=True, ao_strength=0.55, ao_dist=1.2, ao_ground=True, ao_samples=20):
+def autosmooth(ob, deg=33.0):
+    """Round surfaces shade smooth, edges sharper than `deg` stay crisp (bevels keep their flat chamfers)."""
+    me = ob.data
+    for p in me.polygons:
+        p.use_smooth = True
+    me.set_sharp_from_angle(angle=math.radians(deg))
+
+
+def export_model(name, objs, path, ao=True, ao_strength=0.55, ao_dist=1.2, ao_ground=True, ao_samples=20, smooth_deg=33.0):
     """Write the model as <path>/<name>.bytes. Parts keep their names; hierarchy from each part's `parent`."""
     objs = [o for o in objs if o is not None]
+    if smooth_deg > 0:
+        for o in objs:
+            autosmooth(o, smooth_deg)
     if ao:
         bake_ao(objs, strength=ao_strength, dist=ao_dist, ground=ao_ground, samples=ao_samples)
     by = {_base(o.name): o for o in objs}

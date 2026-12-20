@@ -23,6 +23,8 @@ namespace Star
             public readonly List<Flame> flames = new List<Flame>();
             public ShipLayout lay; public Transform shield;
             public readonly Vector4[] hits = new Vector4[8]; public int hitNext; public bool hitsLive;
+            public readonly Vector4[] scar = new Vector4[8], scarH = new Vector4[8]; public readonly Vector3[] scarN = new Vector3[8];
+            public bool scarLive, scarDirty, scarTest; public float scarFireT; public HullGeo geo; public float maxR;
             public float smokeT, chainT, shownDamage = -1f, splitZ, lastSpawn = 1f, idle;
             public bool dying, split, finished; public int stamp; public Vector3 spinA, spinB;
         }
@@ -45,11 +47,13 @@ namespace Star
         static readonly int idDamage = Shader.PropertyToID("_Damage"), idHeat = Shader.PropertyToID("_Heat"), idPower = Shader.PropertyToID("_Power"),
             idClipZ = Shader.PropertyToID("_ClipZ"), idClipSign = Shader.PropertyToID("_ClipSign"), idCull = Shader.PropertyToID("_Cull"),
             idHits = Shader.PropertyToID("_Hits"), idIdle = Shader.PropertyToID("_Idle");
+        static readonly int[] idScar = new int[8], idScarH = new int[8];
 
         public Views()
         {
             I = this;
             for (int i = 0; i < 6; i++) boltM[i] = new Matrix4x4[1023];
+            for (int i = 0; i < 8; i++) { idScar[i] = Shader.PropertyToID("_Hit" + i); idScarH[i] = Shader.PropertyToID("_HitH" + i); }
         }
 
         // ───────────────────────── capital ships ─────────────────────────
@@ -116,7 +120,121 @@ namespace Star
             v.spinA = new Vector3(rng.Range(3f, 7f), rng.Range(-2f, 2f), rng.Range(-5f, 5f));
             v.spinB = new Vector3(-rng.Range(3f, 7f), rng.Range(-2f, 2f), rng.Range(-5f, 5f));
             v.lastSpawn = s.spawn01;
+            v.geo = ModelLib.Geo(Layouts.Model(s.team, s.cls));
+            v.maxR = maxR;
             return v;
+        }
+
+        /// <summary>
+        /// An unshielded hit on a capital ship: finds where it really meets the plating, leaves a scar there (breach, soot, glow that cools)
+        /// and returns that point so the blast sits on the hull instead of on the hit sphere. normal: in = rough, out = the plating's.
+        /// </summary>
+        public Vector3 HullHit(Ship s, Vector3 worldPos, ref Vector3 normal, float radius)
+        {
+            var v = s != null ? s.view as CapView : null;
+            if (v == null || v.geo == null || v.split || v.bow == null || !s.alive || x2) return worldPos;
+            Vector3 lp = v.bow.InverseTransformPoint(worldPos);
+            Vector3 ln = normal.sqrMagnitude > 1e-4f ? v.bow.InverseTransformDirection(normal).normalized : Vector3.zero;
+            // from outside the hit sphere straight in; failing that, toward the keel line
+            Vector3 hn = ln; float dist = -1f; Vector3 o = lp;
+            if (ln != Vector3.zero)
+            {
+                o = lp + ln * (v.maxR * 0.5f);
+                dist = v.geo.Ray(o, -ln, v.maxR * 2.2f, out hn);
+            }
+            if (dist < 0f)
+            {
+                float half = v.lay.length * 0.42f;
+                Vector3 axis = new Vector3(0f, 0f, Mathf.Clamp(lp.z, -half, half));
+                Vector3 dir = lp - axis;
+                float dl = dir.magnitude;
+                if (dl < 1e-3f) return worldPos;
+                dir /= dl;
+                o = axis + dir * (v.maxR * 2.4f);
+                dist = v.geo.Ray(o, -dir, v.maxR * 2.4f, out hn);
+                if (dist < 0f) return worldPos;
+                lp = o - dir * dist;
+            }
+            else lp = o - ln * dist;
+            normal = v.bow.TransformDirection(hn);
+            Vector3 wp = v.bow.TransformPoint(lp);
+            if (radius <= 0f) return wp;
+            radius = Mathf.Min(radius, v.maxR * 0.34f);
+
+            // merge with a scar already there, else take a free slot, else evict the smallest one
+            int slot = -1; float smallest = float.MaxValue; int smallestI = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                float r = v.scar[i].w;
+                if (r <= 0f) { if (slot < 0) slot = i; continue; }
+                Vector3 c = new Vector3(v.scar[i].x, v.scar[i].y, v.scar[i].z);
+                if ((c - lp).sqrMagnitude < (r + radius) * (r + radius) * 0.30f)
+                {
+                    float nr = Mathf.Min(Mathf.Sqrt(r * r + radius * radius * 0.55f), v.maxR * 0.55f);
+                    Vector3 nc = Vector3.Lerp(c, lp, radius / (r + radius) * 0.5f);
+                    v.scar[i] = new Vector4(nc.x, nc.y, nc.z, nr);
+                    v.scarH[i].x = Mathf.Max(v.scarH[i].x, Mathf.Clamp01(radius / r + 0.2f));
+                    v.scarN[i] = hn;
+                    v.scarLive = v.scarDirty = true;
+                    return wp;
+                }
+                if (r < smallest) { smallest = r; smallestI = i; }
+            }
+            if (slot < 0)
+            {
+                if (smallest > radius * 1.25f) return wp;           // only big wounds left: a small one does not replace them
+                slot = smallestI;
+            }
+            v.scar[slot] = new Vector4(lp.x, lp.y, lp.z, radius);
+            v.scarH[slot] = new Vector4(1f, rng.Range(1f, 90f), 0f, 0f);
+            v.scarN[slot] = hn;
+            v.scarLive = v.scarDirty = true;
+            return wp;
+        }
+
+        void TickScars(CapView v, float dt, float camDist)
+        {
+            if (!v.scarLive && !v.scarDirty) return;
+            var s = v.ship;
+            bool any = false;
+            for (int i = 0; i < 8; i++)
+            {
+                if (v.scar[i].w <= 0f || v.scarH[i].x <= 0f) continue;
+                float r = v.scar[i].w;
+                v.scarH[i].x = Mathf.Max(0f, v.scarH[i].x - dt / (5f + r * 0.45f));
+                any = true;
+            }
+            // the bigger wounds keep burning and smoking for a while
+            v.scarFireT -= dt;
+            if (v.scarFireT <= 0f && any && camDist < 5200f && !v.split)
+            {
+                v.scarFireT = rng.Range(0.05f, 0.11f);
+                int i = rng.Range(0, 8);
+                float r = v.scar[i].w, h = v.scarH[i].x;
+                if (r >= 5f && h > 0.08f)
+                {
+                    Vector3 lp = new Vector3(v.scar[i].x, v.scar[i].y, v.scar[i].z);
+                    Vector3 n = s.rot * v.scarN[i];
+                    Vector3 wp = v.bow.TransformPoint(lp) + n * (r * 0.12f) + rng.OnSphere() * (r * 0.22f);
+                    Vector3 vel = s.vel + n * rng.Range(5f, 16f) + s.Up * rng.Range(2f, 9f) + rng.OnSphere() * 3f;
+                    float sz = r * rng.Range(0.28f, 0.5f);
+                    if (h > 0.3f) Fx.I.Emit(Fx.Fire, wp, vel, sz, rng.Range(0.9f, 1.7f), new Color32(255, 255, 255, 255), 0.55f + 0.5f * h, sz * 0.8f, 0.9f, rng.Range(-0.5f, 0.5f));
+                    if (rng.Chance(0.55f)) Fx.I.Emit(Fx.Smoke, wp, vel * 1.15f, sz * 1.25f, rng.Range(3.2f, 5.5f), new Color32(92, 88, 90, 255), 0.5f * h, sz * 0.55f, 0.45f, rng.Range(-0.3f, 0.3f));
+                    if (h > 0.5f && rng.Chance(0.3f)) Fx.I.Emit(Fx.Spark, wp, vel + rng.OnSphere() * 40f, Mathf.Max(0.3f, r * 0.03f), rng.Range(0.4f, 1.1f), new Color32(255, 170, 90, 255), 4f, 0f, 1.4f, 0f, 0.07f);
+                }
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                v.hullMat.SetVector(idScar[i], v.scar[i]); v.hullMat.SetVector(idScarH[i], v.scarH[i]);
+                v.darkMat.SetVector(idScar[i], v.scar[i]); v.darkMat.SetVector(idScarH[i], v.scarH[i]);
+                if (v.hullMat2 != null)
+                {
+                    v.hullMat2.SetVector(idScar[i], v.scar[i]); v.hullMat2.SetVector(idScarH[i], v.scarH[i]);
+                    v.darkMat2.SetVector(idScar[i], v.scar[i]); v.darkMat2.SetVector(idScarH[i], v.scarH[i]);
+                }
+            }
+            v.scarDirty = false;
+            v.scarLive = any;
         }
 
         public void ShieldHit(Ship s, Vector3 worldPos, float strength)
@@ -214,7 +332,13 @@ namespace Star
                     {
                         Vector3 muzzle = tv.guns.position + s.rot * (Quaternion.LookRotation(flat, up) * Vector3.forward) * 0f + t.aimDir * (20f * tv.scale);
                         float c = t.charge01;
-                        Fx.I.Sprite(Fx.Flare, muzzle, (6f + 26f * c) * tv.scale, new Color(tc.r, tc.g, tc.b, 1f), 1.2f + 2.2f * c, G.Time * 3f);
+                        Fx.I.Sprite(Fx.Flare, muzzle, (6f + 30f * c) * tv.scale, new Color(tc.r, tc.g, tc.b, 1f), 1.2f + 2.6f * c, G.Time * 3f);
+                        // energy gathering at the muzzles before the salvo
+                        if (camDist < 4200f && rng.Chance(Mathf.Min(1f, dt * (10f + 46f * c))))
+                        {
+                            Vector3 off = rng.OnSphere() * (rng.Range(11f, 19f) * tv.scale);
+                            Fx.I.Emit(Fx.Spark, muzzle + off, s.vel - off * 4.2f, 0.35f * tv.scale, 0.21f, new Color(Mathf.Lerp(tc.r, 1f, 0.4f), Mathf.Lerp(tc.g, 1f, 0.4f), Mathf.Lerp(tc.b, 1f, 0.4f), 1f), 3.2f, 0f, 0f, 0f, 0.05f);
+                        }
                     }
                 }
             }
@@ -246,6 +370,20 @@ namespace Star
                     hi++;
                 }
             }
+
+            if (x8 && !v.scarTest && sp >= 1f && s.alive)
+            {
+                // test (-x8): a spread of wounds of every size, to judge the scar shading without waiting for a battle
+                v.scarTest = true;
+                for (int k = 0; k < 7; k++)
+                {
+                    Vector3 dir = (s.Right * (k % 2 == 0 ? 1f : -1f) + s.Up * rng.Range(-0.1f, 0.9f) + s.Forward * rng.Range(-0.3f, 0.3f)).normalized;
+                    Vector3 from = s.pos + s.Forward * (L * rng.Range(-0.36f, 0.36f)) + dir * v.maxR * 1.1f;
+                    Vector3 n = dir;
+                    HullHit(s, from, ref n, k < 2 ? 22f : k < 5 ? rng.Range(9f, 14f) : rng.Range(2f, 4f));
+                }
+            }
+            TickScars(v, dt, camDist);
 
             // shield ripples
             if (v.hitsLive)
@@ -328,7 +466,7 @@ namespace Star
                 Fx.I.Explosion(c, L * 0.2f, s.team, true, s.vel);
                 Fx.I.Emit(Fx.Ring, c, s.vel, L * 0.2f, 1.6f, new Color32(255, 235, 200, 255), 2.2f, L * 2.6f);
                 Fx.I.Debris(c, s.vel, L * 0.35f, L * 0.014f, 36, 7f);
-                Fx.I.Flash(new Color(1f, 0.9f, 0.75f), Mathf.Lerp(0.55f, 0.05f, Mathf.Clamp01(camDist / 5000f)), 0.5f);
+                Fx.I.Flash(new Color(1f, 0.9f, 0.75f), Mathf.Lerp(0.20f, 0.03f, Mathf.Clamp01(camDist / 5000f)), 0.4f);
                 if (camDist < 6000f) Gfx.Shake(Mathf.Lerp(1f, 0.2f, camDist / 6000f));
             }
             if (v.split)
@@ -356,7 +494,7 @@ namespace Star
                     Fx.I.Explosion(v.stern.TransformPoint(new Vector3(0, 0, -L * 0.25f)), L * 0.16f, s.team, false, s.vel);
                 }
                 float camDist = Vector3.Distance(Gfx.CamT.position, s.pos);
-                Fx.I.Flash(new Color(1f, 0.92f, 0.8f), Mathf.Lerp(0.5f, 0.05f, Mathf.Clamp01(camDist / 5000f)), 0.7f);
+                Fx.I.Flash(new Color(1f, 0.92f, 0.8f), Mathf.Lerp(0.18f, 0.03f, Mathf.Clamp01(camDist / 5000f)), 0.5f);
                 if (camDist < 8000f) Gfx.Shake(Mathf.Lerp(1f, 0.25f, camDist / 8000f));
             }
             Object.Destroy(v.root.gameObject);
@@ -549,7 +687,7 @@ namespace Star
                 if (m.kind == MissileKind.Torpedo) Fx.I.Sprite(Fx.Glow, m.pos, Mathf.Max(9f, camDist * 0.007f), new Color(tc.r, tc.g, tc.b, 1f), 1.5f);
             }
 
-            DrawShots();
+            DrawShots(dt);
         }
 
         void Touch(Ship s)
@@ -569,7 +707,7 @@ namespace Star
             }
         }
 
-        void DrawShots()
+        void DrawShots(float dt)
         {
             var w = G.W;
             for (int i = 0; i < 6; i++) boltN[i] = 0;
@@ -585,10 +723,18 @@ namespace Star
                 if (sh.kind == ShotKind.MainBolt)
                 {
                     float sz = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(0.05f, sh.damage / Tables.MainDamage)), 0.4f, 1.5f);
-                    len = 120f * sz; wid = 9f * sz;
+                    // an energy lance: it grows out of the muzzle, then flies as a long streak
+                    float flown = Mathf.Max(0f, Tables.MainLife - sh.life) * speed;
+                    len = Mathf.Min(430f * sz, flown + 14f); wid = 23f * sz;
                     Color tc = Mats.TeamGlow[(int)sh.team];
                     float cd = Vector3.Distance(camPos, sh.pos);
-                    Fx.I.Sprite(Fx.Flare, sh.pos, Mathf.Max(34f * sz, cd * 0.011f), new Color(tc.r, tc.g, tc.b, 1f), 1.9f, 0.6f);
+                    Fx.I.Sprite(Fx.Flare, sh.pos, Mathf.Max(22f * sz, cd * 0.009f), new Color(tc.r, tc.g, tc.b, 1f), 1.8f, G.Time * 4f + i);
+                    // motes of light shed along its path
+                    if (cd < 6000f && rng.Chance(Mathf.Min(1f, dt * 16f)))
+                    {
+                        Vector3 mp = sh.pos - dir * (len * rng.Range(0.05f, 0.9f)) + rng.OnSphere() * (3.5f * sz);
+                        Fx.I.Emit(Fx.Glow, mp, sh.vel * rng.Range(0.05f, 0.2f) + rng.OnSphere() * 14f, rng.Range(1.6f, 3.4f) * sz, rng.Range(0.35f, 0.8f), new Color(tc.r, tc.g, tc.b, 1f), 2.6f, 0f, 1.5f);
+                    }
                 }
                 else if (sh.kind == ShotKind.Flak) { len = 13f; wid = 0.75f; }
                 else { len = 24f; wid = 1.0f; }
@@ -598,9 +744,12 @@ namespace Star
             for (int i = 0; i < 6; i++) Flush(i);
         }
 
+        static readonly bool x2 = Fx.X(2), x4 = Fx.X(4), x8 = Fx.X(8);
+
         void Flush(int k)
         {
             if (boltN[k] <= 0) return;
+            if (x4) { boltN[k] = 0; return; }
             Graphics.DrawMeshInstanced(Mats.BoltQuad, 0, Mats.Bolt[k / 2, k % 2], boltM[k], boltN[k], null, ShadowCastingMode.Off, false);
             boltN[k] = 0;
         }

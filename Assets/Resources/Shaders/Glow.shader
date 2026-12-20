@@ -62,7 +62,7 @@ Shader "Star/Glow"
                     // flame: uv.y 0 at the nozzle → 1 at the tip; brighter where we look through more of the cone
                     float t = i.uv.y;
                     float fl = fnoise(float2(i.uv.x * 9.0, t * 5.0 - _StarTime * 14.0));
-                    float body = pow(1.0 - t, 1.6) * (0.75 + 0.5 * fl);
+                    float body = pow(saturate(1.0 - t), 1.6) * (0.75 + 0.5 * fl);
                     float thick = 0.35 + 0.65 * abs(dot(N, V));
                     half3 c = lerp(_Color.rgb, _Core.rgb, saturate(body * 1.3 - 0.35)) * body * thick * (_Intensity * _Power);
                     return half4(c, 0);

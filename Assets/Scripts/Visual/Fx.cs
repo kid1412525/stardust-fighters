@@ -18,10 +18,14 @@ namespace Star
             public Vector3 pos, vel; public float size, grow, rot, spin, age, life, intensity, drag, seed, stretch; public Color32 col; public byte shape;
         }
         struct S { public Vector3 pos, axis; public float size, rot, intensity, age; public Color32 col; public byte shape; }
-        struct D { public Vector3 pos, vel, axis; public float ang, spin, scale, age, life; public int mesh; }
+        struct D { public Vector3 pos, vel, axis; public float ang, spin, scale, age, life, puff; public int mesh; public bool hot; }
+        struct T { public Vector3 pos, vel; public float size, age, life, acc; }              // burning chunk: leaves a trail of fire and smoke
+        struct Q { public Vector3 pos, vel; public float size, t; public Team team; }         // delayed secondary blast
         struct L { public Light light; public float age, life, peak; }
 
-        const int MaxP = 7000, MaxS = 2600, MaxQ = MaxP + MaxS, MaxD = 260;
+        const int MaxP = 12000, MaxS = 2600, MaxQ = MaxP + MaxS, MaxD = 300, MaxT = 72, MaxPop = 48;
+        readonly T[] ts = new T[MaxT]; int tn;
+        readonly Q[] qs = new Q[MaxPop]; int qc;
         readonly P[] ps = new P[MaxP]; int pc;
         readonly S[] ss = new S[MaxS]; int sc;
         readonly D[] ds = new D[MaxD]; int dc;
@@ -77,9 +81,15 @@ namespace Star
         }
         const float DustBox = 260f;
 
+        /// <summary>Diagnostics: "-x1" … "-x9" on the command line switch single effects off, to find what a frame is spent on.</summary>
+        public static bool X(int n) { return System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-x" + n) >= 0; }
+        static readonly bool x1 = X(1), x3 = X(3), x6 = X(6);
+
+        public string Stats() { return "particles=" + pc + " streamers=" + tn + " debris=" + dc + " pops=" + qc; }
+
         public void ClearAll()
         {
-            pc = 0; sc = 0; dc = 0;
+            pc = 0; sc = 0; dc = 0; tn = 0; qc = 0;
             for (int i = 0; i < lights.Length; i++) { lights[i].light.enabled = false; lights[i].life = 0f; }
             hitStop = 0f; slowT = 0f; G.TimeScale = 1f;
         }
@@ -109,7 +119,7 @@ namespace Star
                 float v = lights[i].life <= 0f ? -1f : lights[i].peak * (1f - lights[i].age / lights[i].life);
                 if (v < bestV) { bestV = v; best = i; }
             }
-            if (bestV > intensity) return;
+            if (bestV > intensity || x3) return;
             var l = lights[best].light;
             l.transform.position = pos; l.color = col; l.range = range; l.intensity = intensity; l.enabled = true;
             lights[best].age = 0f; lights[best].life = life; lights[best].peak = intensity;
@@ -121,8 +131,15 @@ namespace Star
             {
                 int k = dc < MaxD ? dc++ : rng.Range(0, MaxD);
                 ds[k] = new D { pos = pos + rng.OnSphere() * scale, vel = baseVel + rng.OnSphere() * speed * rng.Range(0.3f, 1f), axis = rng.OnSphere(), spin = rng.Range(60f, 420f),
-                                scale = scale * rng.Range(0.5f, 1.5f), life = life * rng.Range(0.6f, 1.2f), mesh = rng.Range(0, 4) };
+                                scale = scale * rng.Range(0.5f, 1.5f), life = life * rng.Range(0.6f, 1.2f), mesh = rng.Range(0, 4), hot = rng.Chance(0.4f) };
             }
+        }
+
+        /// <summary>A burning fragment thrown out of a blast; it draws its own trail of fire and smoke.</summary>
+        public void Streamer(Vector3 pos, Vector3 vel, float size, float life)
+        {
+            if (tn >= MaxT) return;
+            ts[tn++] = new T { pos = pos, vel = vel, size = size, life = life };
         }
 
         static Color32 C(Color c, float a = 1f) { return new Color(c.r, c.g, c.b, a); }
@@ -143,7 +160,15 @@ namespace Star
                     Vector3 v = (dir + rng.OnSphere() * 0.35f).normalized * rng.Range(120f, 420f);
                     Emit(Spark, pos + dir * 10f, v, 1.1f, rng.Range(0.25f, 0.6f), C(Color.Lerp(tc, Color.white, 0.5f)), 4f, 0f, 2.5f, 0f, 0.07f);
                 }
-                for (int i = 0; i < 3; i++) Emit(Smoke, pos + dir * (12f + i * 14f), dir * rng.Range(20f, 60f) + rng.OnSphere() * 10f, rng.Range(16f, 26f), rng.Range(1.6f, 2.6f), Grey, 0.6f, 14f, 1.5f);
+                // no powder smoke: the discharge leaves a ball of light and arcs of loose energy
+                Emit(Glow, pos + dir * 16f, dir * 70f, 52f, 0.55f, C(tc), 2.0f, 26f, 2.0f);
+                Emit(Ring, pos + dir * 26f, dir * 90f, 9f, 0.32f, C(Color.Lerp(tc, Color.white, 0.5f)), 1.3f, 210f);
+                Vector3 side = Vector3.Cross(dir, rng.OnSphere()).normalized;
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 pv = Quaternion.AngleAxis(i * 45f + rng.Range(-15f, 15f), dir) * side;
+                    Emit(Spark, pos + dir * 6f, pv * rng.Range(70f, 190f) + dir * rng.Range(20f, 90f), 0.7f, rng.Range(0.18f, 0.4f), C(Color.Lerp(tc, Color.white, 0.6f)), 4.5f, 0f, 3.5f, 0f, 0.05f);
+                }
                 Light(pos + dir * 20f, tc, 26000f, 520f, 0.28f);
                 G.Audio?.SfxAt(Snd.MainFire, pos, 1f, rng.Range(0.92f, 1.08f));
                 float d = CamDist(pos);
@@ -176,42 +201,65 @@ namespace Star
             if (shield)
             {
                 if (victim != null && victim.capital) Views.I?.ShieldHit(victim, pos, big ? 1f : 0.35f);
-                Emit(Hex, pos + normal * (big ? 6f : 1.5f), Vector3.zero, big ? 70f : 9f, big ? 0.5f : 0.28f, C(Color.Lerp(sc2, Color.white, 0.25f)), big ? 3.2f : 2.2f);
+                bool cap = victim != null && victim.capital;
+                // a small craft's shield is a small bubble: never a hex wall across the pilot's whole view
+                Emit(Hex, pos + normal * (big && cap ? 6f : 1.5f), victim != null ? victim.vel : Vector3.zero, cap ? (big ? 70f : 9f) : (victim != null ? Mathf.Clamp(victim.radius * 0.35f, 1.8f, 4f) : 4f), big ? 0.5f : 0.28f, C(Color.Lerp(sc2, Color.white, 0.25f)), cap ? (big ? 3.2f : 2.2f) : 1.5f);
                 if (big)
                 {
-                    Emit(Flare, pos + normal * 8f, Vector3.zero, 120f, 0.18f, C(Color.Lerp(sc2, Color.white, 0.5f)), 4f);
+                    Emit(Flare, pos + normal * 8f, Vector3.zero, cap ? 56f : 14f, 0.18f, C(Color.Lerp(sc2, Color.white, 0.4f)), cap ? 2.2f : 1.6f);
                     Light(pos + normal * 30f, sc2, 16000f, 420f, 0.3f);
                     G.Audio?.SfxAt(Snd.HitShield, pos, 1f, rng.Range(0.7f, 0.85f));
                 }
                 else G.Audio?.SfxAt(Snd.HitShield, pos, 0.55f, rng.Range(0.95f, 1.15f));
                 return;
             }
+            Vector3 hv = victim != null ? victim.vel : Vector3.zero;
+            if (victim != null && victim.capital && Views.I != null)
+            {
+                // onto the real plating, leaving a scar there
+                if (big) pos = Views.I.HullHit(victim, pos, ref normal, rng.Range(10f, 14.5f));
+                else if (CamDist(pos) < 1700f) pos = Views.I.HullHit(victim, pos, ref normal, rng.Chance(0.22f) ? rng.Range(1.6f, 2.8f) : 0f);
+            }
             if (big)
             {
-                Explosion(pos + normal * 6f, 26f, team, false);
+                Explosion(pos + normal * 5f, 26f, team, false, hv, normal);
+                // the bolt itself bursts in its own colour before the hull starts to burn
+                Emit(Flare, pos + normal * 3f, hv, 58f, 0.20f, C(Color.Lerp(tc, Color.white, 0.45f)), 3.6f, -90f);
+                Emit(Ring, pos + normal * 3f, hv, 7f, 0.42f, C(tc), 1.9f, 150f);
+                for (int i = 0; i < 12; i++)
+                {
+                    Vector3 pv = (normal * 0.8f + rng.OnSphere()).normalized * rng.Range(40f, 150f);
+                    Emit(Glow, pos + normal * 2f, hv + pv, rng.Range(1.8f, 3.6f), rng.Range(0.4f, 0.9f), C(tc), 3.0f, 0f, 2.2f);
+                }
                 for (int i = 0; i < 14; i++)
                 {
                     Vector3 v = (normal * 0.9f + rng.OnSphere()).normalized * rng.Range(60f, 260f);
-                    Emit(Spark, pos, v, 0.8f, rng.Range(0.4f, 1.1f), Orange, 4f, 0f, 1.4f, 0f, 0.07f);
+                    Emit(Spark, pos, hv + v, 0.8f, rng.Range(0.4f, 1.1f), Orange, 4f, 0f, 1.4f, 0f, 0.07f);
                 }
                 G.Audio?.SfxAt(Snd.HitHeavy, pos, 1f, rng.Range(0.9f, 1.1f));
                 float d = CamDist(pos);
                 if (d < 900f) Gfx.Shake(Mathf.Lerp(0.3f, 0.02f, d / 900f));
                 return;
             }
-            Emit(Flare, pos + normal * 0.8f, Vector3.zero, kind == ShotKind.Flak ? 7f : 5f, 0.09f, C(Color.Lerp(tc, Color.white, 0.6f)), 3f);
+            Emit(Flare, pos + normal * 0.8f, hv, kind == ShotKind.Flak ? 7f : 5f, 0.09f, C(Color.Lerp(tc, Color.white, 0.6f)), 3f);
             int n = kind == ShotKind.Flak ? 2 : 3;
             for (int i = 0; i < n; i++)
             {
                 Vector3 v = (normal * 1.1f + rng.OnSphere()).normalized * rng.Range(25f, 90f);
-                Emit(Spark, pos, v, 0.22f, rng.Range(0.15f, 0.45f), Orange, 3.5f, 0f, 2f, 0f, 0.06f);
+                Emit(Spark, pos, hv + v, 0.22f, rng.Range(0.15f, 0.45f), Orange, 3.5f, 0f, 2f, 0f, 0.06f);
             }
+            if (victim != null && rng.Chance(0.3f))
+                Emit(Smoke, pos + normal * 1.2f, hv + normal * rng.Range(4f, 10f), rng.Range(1.6f, 2.6f), rng.Range(0.7f, 1.3f), Grey, 0.9f, 3.5f, 1.2f, rng.Range(-0.6f, 0.6f));
             G.Audio?.SfxAt(Snd.HitHull, pos, 0.6f, rng.Range(0.9f, 1.15f));
         }
 
         public void MissileImpact(Vector3 pos, MissileKind kind, bool shield, Ship victim)
         {
             Team t = victim != null ? (victim.team == Team.Blue ? Team.Red : Team.Blue) : Team.Blue;
+            Vector3 hv = victim != null ? victim.vel : Vector3.zero;
+            Vector3 normal = Vector3.zero;
+            if (!shield && victim != null && victim.capital && Views.I != null)
+                pos = Views.I.HullHit(victim, pos, ref normal, kind == MissileKind.Torpedo ? rng.Range(19f, 25f) : rng.Range(5.5f, 7.5f));
             if (kind == MissileKind.Torpedo)
             {
                 if (shield && victim != null && victim.capital)
@@ -219,50 +267,105 @@ namespace Star
                     Views.I?.ShieldHit(victim, pos, 1.4f);
                     Emit(Hex, pos, Vector3.zero, 110f, 0.6f, C(Color.Lerp(Mats.TeamGlow[(int)victim.team], Color.white, 0.3f)), 3.5f);
                 }
-                Explosion(pos, 46f, t);
+                Explosion(pos + normal * 6f, 46f, t, true, hv, normal);
                 float d = CamDist(pos);
                 if (d < 1500f) Gfx.Shake(Mathf.Lerp(0.5f, 0.03f, d / 1500f));
             }
             else
             {
                 if (shield && victim != null && victim.capital) Views.I?.ShieldHit(victim, pos, 0.5f);
-                Explosion(pos, 9f, t);
+                Explosion(pos + normal * 2f, 9f, t, true, hv, normal);
             }
         }
 
         public void Explosion(Vector3 pos, float size, Team team) { Explosion(pos, size, team, true); }
 
-        public void Explosion(Vector3 pos, float size, Team team, bool sound, Vector3 drift = default(Vector3))
+        /// <summary>
+        /// A blast built in layers: flash → fireball (a slow core plus lobes thrown outward) → dark smoke that the sun lights →
+        /// sparks and embers → shock ring and heat haze → burning fragments with trails → smaller blasts a moment later.
+        /// normal ≠ 0 throws it away from a surface.
+        /// </summary>
+        public void Explosion(Vector3 pos, float size, Team team, bool sound, Vector3 drift = default(Vector3), Vector3 normal = default(Vector3), bool sub = false)
         {
             float S = Mathf.Max(1f, size);
-            Color tc = Mats.TeamGlow[(int)team];
+            Color tcol = Mats.TeamGlow[(int)team];
             float d = CamDist(pos);
-            float lod = d > 5000f ? 0.35f : d > 2200f ? 0.6f : 1f;
-            Emit(Flare, pos, drift, S * 4.2f, 0.16f + S * 0.004f, Hot, 5.5f, -S * 3f);
-            int n = Mathf.Clamp((int)((4 + S * 0.3f) * lod), 3, 26);
-            for (int i = 0; i < n; i++)
+            float lod = d > 6000f ? 0.4f : d > 2600f ? 0.65f : 1f;
+            float lifeF = Mathf.Min(0.75f + S * 0.022f, 3.8f);
+
+            // flash, and a warm glow that outlasts it
+            Emit(Flare, pos, drift, S * 3.0f, 0.14f + S * 0.004f, Hot, 4.2f, -S * 2f);
+            Emit(Glow, pos, drift, S * 2.2f, 0.5f + S * 0.012f, new Color32(255, 150, 70, 255), 1.3f, S * 0.8f);
+
+            // big fireballs burn deeper, or they would bleach the whole view
+            float fk = Mathf.Lerp(1f, 0.55f, Mathf.InverseLerp(18f, 80f, S));
+            // fireball core
+            int nc = Mathf.Clamp((int)((3f + S * 0.12f) * lod), 3, 12);
+            for (int i = 0; i < nc; i++)
             {
                 Vector3 o = rng.OnSphere();
-                float life = Mathf.Min(0.7f + S * 0.022f, 3.6f) * rng.Range(0.7f, 1.25f);
-                Emit(Fire, pos + o * S * rng.Range(0.05f, 0.45f), drift + o * S * rng.Range(0.3f, 1.5f), S * rng.Range(0.55f, 1.0f), life, White, rng.Range(0.8f, 1.3f), S * rng.Range(0.5f, 1.1f), 2.4f, rng.Range(-0.6f, 0.6f));
+                Emit(Fire, pos + o * S * rng.Range(0.05f, 0.3f), drift + o * S * rng.Range(0.2f, 0.7f) + normal * S * 0.35f, S * rng.Range(0.7f, 1.05f), lifeF * rng.Range(0.85f, 1.3f),
+                     White, rng.Range(1.0f, 1.4f) * fk, S * rng.Range(0.45f, 0.9f), 2.0f, rng.Range(-0.5f, 0.5f));
             }
-            int sp = Mathf.Clamp((int)((6 + S * 0.6f) * lod), 4, 46);
-            for (int i = 0; i < sp; i++)
+            // lobes: uneven tongues of fire, so no two blasts have the same outline
+            int nl = S < 6f ? 1 : Mathf.Clamp((int)(2f + S * 0.035f), 2, 6);
+            int per = Mathf.Clamp((int)((3f + S * 0.05f) * lod), 2, 7);
+            for (int l = 0; l < nl; l++)
             {
-                Vector3 v = rng.OnSphere() * S * rng.Range(3f, 9f);
-                Emit(Spark, pos, drift + v, Mathf.Max(0.18f, S * 0.022f), rng.Range(0.4f, 1.3f), Orange, 4.5f, 0f, 1.5f, 0f, 0.075f);
+                Vector3 dir = (rng.OnSphere() + normal * 0.9f).normalized;
+                float reach = rng.Range(1.3f, 2.7f);
+                for (int j = 0; j < per; j++)
+                {
+                    float f = (j + 1f) / per;
+                    Emit(Fire, pos + dir * S * 0.25f * f, drift + dir * S * reach * f + rng.OnSphere() * S * 0.18f, S * (0.9f - 0.5f * f) * rng.Range(0.8f, 1.15f),
+                         lifeF * (1.15f - 0.45f * f) * rng.Range(0.8f, 1.15f), White, rng.Range(0.8f, 1.25f) * fk, S * rng.Range(0.4f, 0.8f), 2.6f, rng.Range(-0.7f, 0.7f));
+                }
             }
-            if (S >= 20f)
+            // smoke that stays behind
+            if (S >= 5f)
             {
-                Emit(Ring, pos, drift, S * 0.8f, 0.7f + S * 0.006f, C(Color.Lerp(tc, Color.white, 0.6f)), 1.6f, S * 5.5f);
-                int sm = Mathf.Clamp((int)(S * 0.08f * lod), 2, 12);
+                int sm = Mathf.Clamp((int)((2f + S * 0.09f) * lod), 2, 14);
                 for (int i = 0; i < sm; i++)
                 {
                     Vector3 o = rng.OnSphere();
-                    Emit(Smoke, pos + o * S * 0.4f, drift + o * S * 0.25f, S * rng.Range(0.7f, 1.2f), rng.Range(3f, 6f), Grey, 0.5f, S * 0.18f, 0.6f, rng.Range(-0.2f, 0.2f));
+                    byte g = (byte)rng.Range(62, 104);
+                    Emit(Smoke, pos + o * S * rng.Range(0.15f, 0.5f), drift + o * S * rng.Range(0.15f, 0.45f) + normal * S * 0.25f, S * rng.Range(0.65f, 1.15f),
+                         rng.Range(3.2f, 6.2f) + S * 0.012f, new Color32(g, (byte)(g - 3), (byte)(g - 2), 255), 0.65f, S * rng.Range(0.14f, 0.26f), 0.65f, rng.Range(-0.25f, 0.25f));
                 }
             }
-            Light(pos, Color.Lerp(new Color(1f, 0.62f, 0.3f), tc, 0.15f), Mathf.Min(9f * S * S, 400000f), S * 13f, 0.35f + S * 0.008f);
+            // sparks, then slower embers
+            int sp = Mathf.Clamp((int)((6f + S * 0.6f) * lod), 4, 46);
+            for (int i = 0; i < sp; i++)
+            {
+                Vector3 v = (rng.OnSphere() + normal * 0.5f) * S * rng.Range(3f, 9f);
+                Emit(Spark, pos, drift + v, Mathf.Max(0.18f, S * 0.022f), rng.Range(0.4f, 1.3f), Orange, 4.5f, 0f, 1.5f, 0f, 0.075f);
+            }
+            int em = Mathf.Clamp((int)((3f + S * 0.25f) * lod), 2, 24);
+            for (int i = 0; i < em; i++)
+            {
+                Vector3 v = (rng.OnSphere() + normal * 0.4f) * S * rng.Range(0.6f, 2.4f);
+                Emit(Glow, pos + v * 0.05f, drift + v, Mathf.Max(0.3f, S * 0.035f) * rng.Range(0.7f, 1.4f), rng.Range(1.2f, 3.0f), new Color32(255, 150, 60, 255), 3.2f, 0f, 1.1f);
+            }
+            // shock front
+            if (S >= 20f) Emit(Ring, pos, drift, S * 0.8f, 0.7f + S * 0.006f, C(Color.Lerp(tcol, Color.white, 0.6f)), 1.6f, S * 5.5f);
+            // burning fragments
+            if (S >= 8f && lod > 0.5f)
+            {
+                int ns = Mathf.Clamp((int)(1f + S * 0.07f), 1, 9);
+                for (int i = 0; i < ns; i++)
+                {
+                    Vector3 dir = (rng.OnSphere() + normal * 0.8f).normalized;
+                    Streamer(pos + dir * S * 0.2f, drift + dir * S * rng.Range(2.0f, 4.6f), Mathf.Clamp(S * rng.Range(0.07f, 0.13f), 0.8f, 14f), rng.Range(0.9f, 1.9f) + S * 0.008f);
+                }
+            }
+            // secondaries: something inside goes up a beat later
+            if (S >= 34f && !sub)
+            {
+                int np = Mathf.Clamp((int)(S * 0.035f), 1, 5);
+                for (int i = 0; i < np && qc < MaxPop; i++)
+                    qs[qc++] = new Q { pos = pos + (rng.OnSphere() + normal * 0.5f) * S * rng.Range(0.3f, 0.8f), vel = drift, size = S * rng.Range(0.28f, 0.5f), t = rng.Range(0.10f, 0.75f), team = team };
+            }
+            Light(pos, Color.Lerp(new Color(1f, 0.62f, 0.3f), tcol, 0.15f), Mathf.Min(9f * S * S, 400000f), S * 13f, 0.35f + S * 0.008f);
             if (sound) G.Audio?.SfxAt(S < 7f ? Snd.ExplodeSmall : S < 22f ? Snd.ExplodeMedium : S < 75f ? Snd.ExplodeLarge : Snd.ExplodeHuge, pos, 1f, rng.Range(0.9f, 1.1f));
         }
 
@@ -305,12 +408,55 @@ namespace Star
                 ds[i].pos += ds[i].vel * dt;
                 ds[i].ang += ds[i].spin * dt;
                 float k = 1f - ds[i].age / ds[i].life;
+                if (ds[i].hot && k > 0.45f)
+                {
+                    ds[i].puff -= dt;
+                    if (ds[i].puff <= 0f)
+                    {
+                        ds[i].puff = rng.Range(0.05f, 0.09f);
+                        float ps1 = ds[i].scale * rng.Range(1.1f, 1.8f);
+                        if (k > 0.72f) Emit(Fire, ds[i].pos, ds[i].vel * 0.25f, ps1, rng.Range(0.45f, 0.8f), White, 0.8f * k, ps1 * 1.2f, 1.5f, rng.Range(-1f, 1f));
+                        else Emit(Smoke, ds[i].pos, ds[i].vel * 0.2f, ps1 * 1.2f, rng.Range(1.2f, 2.2f), Grey, 0.3f, ps1 * 0.9f, 1.2f, rng.Range(-0.5f, 0.5f));
+                    }
+                }
                 float sc1 = ds[i].scale * Mathf.Min(1f, k * 3f);
                 int m = ds[i].mesh;
                 debrisM[m][debrisN[m]++] = Matrix4x4.TRS(ds[i].pos, Quaternion.AngleAxis(ds[i].ang, ds[i].axis), new Vector3(sc1, sc1, sc1));
             }
             for (int i = 0; i < 4; i++)
                 if (debrisN[i] > 0) Graphics.DrawMeshInstanced(debrisMesh[i], 0, Mats.Wreck, debrisM[i], debrisN[i], null, ShadowCastingMode.Off, false);
+
+            // delayed secondary blasts
+            for (int i = 0; i < qc; i++)
+            {
+                qs[i].t -= dt;
+                qs[i].pos += qs[i].vel * dt;
+                if (qs[i].t > 0f) continue;
+                Q b = qs[i];
+                qs[i] = qs[--qc]; i--;
+                Explosion(b.pos, b.size, b.team, false, b.vel, default(Vector3), true);
+            }
+            // burning fragments lay down their trails
+            for (int i = 0; i < tn; i++)
+            {
+                ts[i].age += dt;
+                if (ts[i].age >= ts[i].life) { ts[i] = ts[--tn]; i--; continue; }
+                float k = 1f - ts[i].age / ts[i].life;
+                Vector3 step = ts[i].vel * dt;
+                ts[i].pos += step;
+                ts[i].vel *= Mathf.Exp(-0.9f * dt);
+                ts[i].acc += step.magnitude;
+                float sz = ts[i].size * (0.45f + 0.55f * k);
+                int guard = 0;
+                while (ts[i].acc > sz * 1.5f && guard++ < 1)
+                {
+                    ts[i].acc = 0f;
+                    Vector3 pp = ts[i].pos - step * rng.Value;
+                    Emit(Fire, pp, ts[i].vel * 0.12f + rng.OnSphere() * sz * 0.5f, sz * rng.Range(0.8f, 1.25f), rng.Range(0.5f, 0.95f), White, 0.5f + 0.7f * k, sz * 1.3f, 1.6f, rng.Range(-1f, 1f));
+                    if (rng.Chance(0.45f)) Emit(Smoke, pp, ts[i].vel * 0.08f + rng.OnSphere() * sz * 0.4f, sz * rng.Range(1.2f, 1.7f), rng.Range(1.6f, 3.0f), Grey, 0.5f, sz * 1.1f, 1.0f, rng.Range(-0.5f, 0.5f));
+                }
+                Sprite(Glow, ts[i].pos, sz * 2.2f, new Color32(255, 190, 110, 255), 3.5f * k);
+            }
 
             // space dust around the camera: gives speed its feel
             if (Gfx.CamT != null)
@@ -351,6 +497,7 @@ namespace Star
                 for (int i = 0; i < pc && q < MaxQ; i++)
                 {
                     if ((ps[i].shape == Smoke) != (pass == 0)) continue;
+                    if (x6 && (ps[i].shape == Smoke || ps[i].shape == Fire)) continue;
                     float a01 = ps[i].age / ps[i].life;
                     float inten = ps[i].intensity;
                     Vector3 axis = Vector3.zero;
@@ -363,7 +510,8 @@ namespace Star
                     Quad(ref q, ps[i].pos, axis, ps[i].size, ps[i].rot, ps[i].shape, inten, a01, ps[i].seed, ps[i].col);
                 }
             }
-            for (int i = 0; i < sc && q < MaxQ; i++) Quad(ref q, ss[i].pos, ss[i].axis, ss[i].size, ss[i].rot, ss[i].shape, ss[i].intensity, ss[i].age, 0.37f, ss[i].col);
+            if (x1) q = 0;
+            for (int i = 0; i < sc && q < MaxQ && !x1; i++) Quad(ref q, ss[i].pos, ss[i].axis, ss[i].size, ss[i].rot, ss[i].shape, ss[i].intensity, ss[i].age, 0.37f, ss[i].col);
             sc = 0;
             mesh.SetVertexBufferData(verts, 0, 0, q * 4, 0, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);
             mesh.SetSubMesh(0, new SubMeshDescriptor(0, q * 6), MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontNotifyMeshUsers);

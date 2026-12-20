@@ -8,6 +8,8 @@ namespace Star
         Fx fx; Ui ui; Views views;
         bool ready;
         int backdrop = -1;
+        readonly System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        long msGame, msViews, msFx, msUi; int perfFrames; float perfT;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Launch()
@@ -74,7 +76,7 @@ namespace Star
             // One failing system must not take the others down with it.
             int steps = speed > 1.01f ? Mathf.Clamp(Mathf.CeilToInt(dt / 0.034f), 1, 8) : 1;   // sub-steps only for sped-up test runs (input is polled per step)
             for (int i = 0; i < steps; i++)
-                try { G.Game.Tick(dt / steps, udt / steps); } catch (System.Exception e) { Report("game", e); }
+                { long t0 = sw.ElapsedTicks; try { G.Game.Tick(dt / steps, udt / steps); } catch (System.Exception e) { Report("game", e); } msGame += sw.ElapsedTicks - t0; }
             try { AutoTest.Tick(udt); } catch (System.Exception e) { Report("autotest", e); }
 
             // backdrop follows the mission (title has its own); swapped while the fade covers the screen
@@ -85,10 +87,26 @@ namespace Star
                 try { Gfx.SetBackdrop(want); fx.ClearAll(); } catch (System.Exception e) { Report("backdrop", e); }
             }
 
+            long t1 = sw.ElapsedTicks;
             try { views.Tick(dt); } catch (System.Exception e) { Report("views", e); }
+            long t2 = sw.ElapsedTicks;
             try { Gfx.Tick(dt, udt); } catch (System.Exception e) { Report("gfx", e); }
+            long t3 = sw.ElapsedTicks;
             try { fx.Tick(dt); } catch (System.Exception e) { Report("fx", e); }
+            long t4 = sw.ElapsedTicks;
             try { ui.Tick(udt); } catch (System.Exception e) { Report("ui", e); }
+            msViews += t2 - t1; msFx += t4 - t3; msUi += sw.ElapsedTicks - t4; perfFrames++; perfT += udt;
+            if (perfT >= 5f)
+            {
+                // autotest only: where the frame goes (CPU, ms per frame) and how much the effects are carrying
+                if (AutoTest.Enabled)
+                {
+                    double k = 1000.0 / System.Diagnostics.Stopwatch.Frequency / Mathf.Max(1, perfFrames);
+                    Debug.Log("[Perf] fps=" + (perfFrames / perfT).ToString("F0") + " game=" + (msGame * k).ToString("F2") + " views=" + (msViews * k).ToString("F2") +
+                              " fx=" + (msFx * k).ToString("F2") + " ui=" + (msUi * k).ToString("F2") + " " + fx.Stats());
+                }
+                msGame = msViews = msFx = msUi = 0; perfFrames = 0; perfT = 0f;
+            }
             try { if (G.Audio != null) G.Audio.Tick(udt); } catch (System.Exception e) { Report("audio", e); }
         }
 

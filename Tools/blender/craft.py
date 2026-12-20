@@ -15,6 +15,7 @@ reset()
 
 def loft(name, secs, segs=8, off=None, **kw):
     """Fuselage: sections (y, rx, rz, zc) joined into a tube along Y. rx = 0 closes to a point."""
+    segs *= 2                                   # rounder fuselages (shaded smooth on export)
     off = math.pi / segs if off is None else off
     bm = bmesh.new()
     rings = []
@@ -92,15 +93,15 @@ class Craft:
         ln = length or r * 2.2
         for sg in ((1, -1) if mirror else (1,)):
             if shroud:
-                self.dark.append(lathe('Nozzle', [(0.8, 0), (1.0, 0.5), (0.92, 1.0), (0.78, 1.0), (0.7, 0.3)], segs=10, cap=False, scale=(r, r, ln),
+                self.dark.append(lathe('Nozzle', [(0.8, 0), (1.0, 0.5), (1.0, 0.62), (1.06, 0.66), (1.06, 0.74), (0.96, 0.78), (0.92, 1.0), (0.78, 1.0), (0.7, 0.3)], segs=20, cap=False, scale=(r, r, ln),
                                        rot=(-90, 0, 0), loc=(sg * x, y - ln, z), col=self.P['dark']))
-            self.light.append(lathe('Burn', [(0.74, 0.35), (0.0, 0.2)], segs=10, cap=False, scale=(r, r, ln), rot=(-90, 0, 0), loc=(sg * x, y - ln, z),
+            self.light.append(lathe('Burn', [(0.74, 0.35), (0.0, 0.2)], segs=20, cap=False, scale=(r, r, ln), rot=(-90, 0, 0), loc=(sg * x, y - ln, z),
                                     col=self.P['glow'], emit=1.0, jit=0))
             self.engines.append((Vector((sg * x, y, z)), r))
 
     def gun(self, x, y0, y1, z, r=0.07, mirror=True):
         for sg in ((1, -1) if mirror else (1,)):
-            self.dark.append(tube_y('Gun', y0, y1, r, r * 0.85, x=sg * x, z=z, segs=5, col=self.P['dark']))
+            self.dark.append(tube_y('Gun', y0, y1, r, r * 0.85, x=sg * x, z=z, segs=8, col=self.P['dark']))
 
     def nav(self, x, y, z, r=0.14):
         self.light.append(ico('Nav', r=r, sub=1, loc=(x, y, z), col='#ff4a3a', emit=1.0, jit=0))
@@ -261,6 +262,48 @@ def r_bomber():
 
 
 # ───────────── ordnance and debris ─────────────
+def rock(i):
+    """Asteroid: displaced icosphere with layered noise and a few craters, shaded smooth."""
+    from mathutils import noise as mn
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
+    o = Vector((rnd(-50, 50), rnd(-50, 50), rnd(-50, 50)))
+    craters = []
+    for _ in range(7 + 2 * i):
+        d = Vector((rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)))
+        if d.length > 0.1:
+            craters.append((d.normalized(), rnd(0.16, 0.42)))
+    depth = {}
+    for v in bm.verts:
+        n = v.co.normalized()
+        h = mn.noise(n * (1.0 + 0.25 * i) + o) * 0.42 + mn.noise(n * 2.7 + o * 1.7) * 0.16 + mn.noise(n * 6.5 + o * 0.3) * 0.05
+        cr = 0.0
+        for c, rad in craters:
+            a = math.acos(max(-1.0, min(1.0, n.dot(c)))) / rad
+            if a < 1.3:
+                bowl = -(1 - min(1.0, a) ** 2) * 0.5 * rad               # dish
+                rim = math.exp(-((a - 1.0) / 0.16) ** 2) * 0.13 * rad     # raised lip
+                cr += bowl + rim
+        depth[v.index] = cr
+        v.co = n * (1.0 + h + cr)
+    sq = Vector((1.0, 0.72 + 0.12 * i, 0.82))
+    for v in bm.verts:
+        v.co = Vector((v.co.x * sq.x, v.co.y * sq.y, v.co.z * sq.z))
+    bm.verts.index_update()
+    ob = finish(bm, 'Body', col='#ffffff', jit=0.0)
+    me = ob.data
+    lo, hi = hexc('#3a3532'), hexc('#8d8278')
+
+    def colf(co, n, fi):
+        r = co.length
+        t = max(0.0, min(1.0, (r - 0.55) / 0.75))
+        g = 0.5 + 0.5 * mn.noise(co * 3.1 + o)
+        c = mix(lo, hi, t * 0.75 + g * 0.25)
+        return (c[0] * (0.92 + 0.16 * g), c[1] * (0.92 + 0.14 * g), c[2] * (0.92 + 0.12 * g))
+    paint(ob, colf, jit=0.03)
+    return ob
+
+
 def ordnance():
     out = []
     for team in ('B', 'R'):
@@ -283,12 +326,12 @@ def ordnance():
         n = 5 + i
         pts = [((0.6 + rnd(0, 0.6)) * math.cos(2 * math.pi * j / n), (0.6 + rnd(0, 0.6)) * math.sin(2 * math.pi * j / n)) for j in range(n)]
         c = ['#6f757b', '#4c5157', '#8a9097', '#3b3e44'][i]
-        d = prism('Body', pts, -0.07 - 0.05 * i, 0.07 + 0.05 * i, top=(0.8 + rnd(0, 0.3), 0.8 + rnd(0, 0.3)), shift=(rnd(-0.2, 0.2), rnd(-0.2, 0.2)), col=c, jit=0.1)
+        d = prism('Body', pts, -0.07 - 0.05 * i, 0.07 + 0.05 * i, top=(0.8 + rnd(0, 0.3), 0.8 + rnd(0, 0.3)), shift=(rnd(-0.2, 0.2), rnd(-0.2, 0.2)), col=c, jit=0.1, bevel=0.025)
         d["mat"] = HULL
         out.append(('Debris%d' % (i + 1), [d], 1.0))
     seed(5)
     for i in range(3):
-        a = ico('Body', r=1.0, sub=2, bump=0.42, bump_scale=1.1 + 0.3 * i, squash=(1.0, 0.72 + 0.12 * i, 0.82), col=Grad('#3f3a38', '#857a70'), jit=0.1)
+        a = rock(i)
         a["mat"] = HULL
         out.append(('Asteroid%d' % (i + 1), [a], 1.0))
     return out
@@ -317,7 +360,8 @@ for fn in (b_fighter, b_interceptor, b_bomber, r_fighter, r_interceptor, r_bombe
     print('[craft] %s tris=%d engines=%d' % (C.name, tris(parts), len(C.engines)))
 for (nm, parts, sz) in ordnance():
     if EXPORT:
-        export_model(nm, parts, OUT, ao=nm.startswith('Asteroid') or nm.startswith('Debris') is False, ao_strength=0.5, ao_dist=sz * 0.6, ao_ground=False)
+        export_model(nm, parts, OUT, ao=nm.startswith('Asteroid') or nm.startswith('Debris') is False, ao_strength=0.6 if nm.startswith('Asteroid') else 0.5,
+                     ao_dist=(0.35 if nm.startswith('Asteroid') else sz * 0.6), ao_ground=False, smooth_deg=(70.0 if nm.startswith('Asteroid') else 33.0))
     for o in parts:
         o.hide_render = True
     print('[misc] %s tris=%d' % (nm, tris(parts)))

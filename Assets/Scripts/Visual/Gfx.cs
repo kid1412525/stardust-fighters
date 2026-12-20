@@ -33,6 +33,8 @@ namespace Star
         static FilmGrain grain; static Tonemapping tone; static MotionBlur blur; static LensDistortion lens;
 
         static Material skyMat, planetMat, haloMat, ringMat, moonMat;
+        static RenderTexture nebCube; static int bakeFace = 6; static float nebFade;
+        const float HaloK = 0.11f, RingScale = 4.6f;
         static Transform skyT, planetT, haloT, ringT, moonT;
         static readonly System.Collections.Generic.List<Transform> rocks = new System.Collections.Generic.List<Transform>();
         static readonly System.Collections.Generic.List<Vector3> rockPos = new System.Collections.Generic.List<Vector3>();
@@ -91,6 +93,12 @@ namespace Star
 
             skyMat = new Material(Mats.ShSky);
             skyT = MakeObj("Sky", Mats.SkyCube, skyMat).transform;
+            // the nebula is marched through a volume once per battlefield and kept in a cube map (alpha = what it lets through)
+            nebCube = new RenderTexture(1024, 1024, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+            { name = "Nebula", dimension = TextureDimension.Cube, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+            nebCube.Create();
+            skyMat.SetTexture("_NebCube", nebCube);
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-skytest") >= 0) skyMat.SetFloat("_Debug", 1f);
             haloMat = new Material(Mats.ShPlanet); haloMat.SetFloat("_Mode", 1f); haloMat.renderQueue = 1001;
             planetMat = new Material(Mats.ShPlanet); planetMat.SetFloat("_Mode", 0f); planetMat.SetFloat("_ZW", 1f); planetMat.renderQueue = 1002;
             ringMat = new Material(Mats.ShPlanet); ringMat.SetFloat("_Mode", 2f); ringMat.renderQueue = 1003;
@@ -103,6 +111,70 @@ namespace Star
             pos = new Vector3(0, 200, -900); lastPos = pos;
             SetBackdrop(5);
             ApplyQuality(2);
+        }
+
+        static readonly int idCenter = Shader.PropertyToID("_Center"), idRadius = Shader.PropertyToID("_Radius");
+
+        static void BakeFace(int face)
+        {
+            if (!nebCube.IsCreated()) nebCube.Create();
+            var prev = RenderTexture.active;
+            Graphics.SetRenderTarget(nebCube, 0, (CubemapFace)face);
+            skyMat.SetFloat("_Face", face);
+            if (skyMat.SetPass(1))
+            {
+                GL.Begin(GL.TRIANGLES);
+                GL.Vertex3(0f, 0f, 0f); GL.Vertex3(1f, 0f, 0f); GL.Vertex3(1f, 1f, 0f);
+                GL.Vertex3(0f, 0f, 0f); GL.Vertex3(1f, 1f, 0f); GL.Vertex3(0f, 1f, 0f);
+                GL.End();
+            }
+            RenderTexture.active = prev;
+        }
+
+        // ── test camera ──
+        static readonly int watch = ArgInt("-watch", 0);
+        static readonly float watchDist = ArgInt("-watchdist", 150) * 0.01f, watchAngle = ArgInt("-watchangle", 60) * Mathf.Deg2Rad;
+        static int ArgInt(string name, int def)
+        {
+            var a = System.Environment.GetCommandLineArgs();
+            int i = System.Array.IndexOf(a, name), v;
+            return i >= 0 && i + 1 < a.Length && int.TryParse(a[i + 1], out v) ? v : def;
+        }
+        static Ship watchShip; static float watchUntil;
+        static Vector3 chasePos, chaseVel; static bool chasing;
+
+        // keeps hold of one main-battery bolt from frame to frame (shots have no identity, so it is found again by position)
+        static bool ChaseBolt(World w, float dt)
+        {
+            Vector3 guess = chasePos + chaseVel * dt;
+            int best = -1; float bd = chasing ? 90f * 90f : float.MaxValue;
+            for (int i = 0; i < w.shotCount; i++)
+            {
+                if (w.shots[i].kind != ShotKind.MainBolt) continue;
+                float d = chasing ? (w.shots[i].pos - guess).sqrMagnitude : -w.shots[i].life;
+                if (d < bd) { bd = d; best = i; }
+            }
+            if (best < 0) { if (chasing) { chasing = false; return ChaseBolt(w, dt); } return false; }
+            chasePos = w.shots[best].pos; chaseVel = w.shots[best].vel; chasing = true;
+            return true;
+        }
+        static Ship WatchShip(World w)
+        {
+            if (watch == 2) return w.flagship;
+            bool keep = watchShip != null && w.ships.Contains(watchShip) && (watchShip.alive ? T < watchUntil : watchShip.deadT < 6.8f);
+            if (keep) return watchShip;
+            // the enemy capital in the worst state
+            Ship best = null; float bestV = 2f;
+            for (int i = 0; i < w.ships.Count; i++)
+            {
+                var s = w.ships[i];
+                if (!s.capital || !s.alive || s.team != Team.Red) continue;
+                float v = (s.maxHull > 0f ? s.hull / s.maxHull : 1f) + (s.maxShield > 0f ? s.shield / s.maxShield : 0f) * 0.5f;
+                if (v < bestV) { bestV = v; best = s; }
+            }
+            watchShip = best ?? w.enemyFlagship;
+            watchUntil = T + 9f;
+            return watchShip;
         }
 
         static GameObject MakeObj(string name, Mesh mesh, Material mat)
@@ -199,6 +271,7 @@ namespace Star
             skyMat.SetColor("_NebA", b.nebA); skyMat.SetColor("_NebB", b.nebB); skyMat.SetColor("_NebC", b.nebC); skyMat.SetColor("_BandCol", b.band);
             skyMat.SetFloat("_NebScale", b.nebScale); skyMat.SetFloat("_NebAmount", b.nebAmount); skyMat.SetVector("_BandAxis", b.bandAxis.normalized);
             skyMat.SetVector("_Seed", b.seed); skyMat.SetFloat("_SunSize", b.sunSize);
+            bakeFace = 0; nebFade = 0f; skyMat.SetFloat("_NebFade", 0f);
             foreach (var m in new[] { planetMat, haloMat, ringMat })
             {
                 m.SetFloat("_Type", b.planetType); m.SetColor("_ColA", b.pA); m.SetColor("_ColB", b.pB); m.SetColor("_ColC", b.pC); m.SetColor("_Atmo", b.atmo);
@@ -234,6 +307,7 @@ namespace Star
             if (asset != null)
             {
                 asset.renderScale = q == 0 ? 0.75f : 1f;
+                if (skyMat != null) skyMat.SetFloat("_NebSteps", q == 0 ? 12f : q == 1 ? 18f : 24f);
                 asset.shadowDistance = q == 0 ? 2200f : 4200f;
                 asset.msaaSampleCount = 1;
             }
@@ -264,7 +338,41 @@ namespace Star
             Ship subject = w.player;
             int kind;            // 0 showcase orbit, 1 command, 2 launching, 3 fighter, 4 wreck hold
             Vector3 tPos = pos; Quaternion tRot = rot; float tFov = 50f;
-            if (subject == null || st == GameState.Title || st == GameState.Briefing)
+            if (watch == 4 && st == GameState.Playing && ChaseBolt(w, rdt))
+            {
+                // test camera: fly alongside a main-battery bolt
+                kind = 5;
+                Vector3 bd = chaseVel.normalized;
+                Vector3 side = Vector3.Cross(Vector3.up, bd).normalized;
+                Vector3 mid = chasePos - bd * 170f;
+                tPos = mid + side * 380f * watchDist + Vector3.up * 70f * watchDist + bd * 60f;
+                tRot = Quaternion.LookRotation((mid - tPos).normalized, Vector3.up);
+                tFov = 50f;
+            }
+            else if (watch == 3 && st == GameState.Playing && w.flagship != null && w.enemyFlagship != null)
+            {
+                // test camera: both battle lines seen from the side, so the main-battery fire crosses the frame
+                kind = 5;
+                Vector3 fa = w.flagship.pos, fb = w.enemyFlagship.pos, mid = (fa + fb) * 0.5f, dd = fb - fa;
+                Vector3 side = Vector3.Cross(Vector3.up, dd).normalized;
+                tPos = mid + side * dd.magnitude * 0.55f * watchDist + Vector3.up * dd.magnitude * 0.07f;
+                tRot = Quaternion.LookRotation((mid - tPos).normalized, Vector3.up);
+                tFov = 58f;
+            }
+            else if (watch != 0 && st == GameState.Playing && WatchShip(w) != null)
+            {
+                // test camera (-watch 1 = enemy capital under fire, 2 = own flagship, 3 = fleet in profile): a close slow orbit
+                Ship s = WatchShip(w);
+                kind = 5;
+                orbit += rdt * 0.10f;
+                float L = Mathf.Max(s.radius, 120f);
+                float a = watchAngle + orbit;
+                Vector3 dir = (s.Forward * Mathf.Cos(a) + s.Right * Mathf.Sin(a)).normalized;
+                tPos = s.pos + dir * L * watchDist + Vector3.up * L * 0.42f;
+                tRot = Quaternion.LookRotation((s.pos - tPos).normalized, Vector3.up);
+                tFov = 42f;
+            }
+            else if (subject == null || st == GameState.Title || st == GameState.Briefing)
             {
                 Ship s = Views.ShowcaseShip != null ? Views.ShowcaseShip : (w.flagship ?? subject);
                 kind = 0;
@@ -362,13 +470,21 @@ namespace Star
             Vector3 pc = cp + pd * PlanetDist;
             planetT.position = pc; planetT.localScale = Vector3.one * R;
             planetT.rotation = PlanetRot(b);
-            haloT.position = pc; haloT.localScale = Vector3.one * R * 1.07f;
+            haloT.position = pc; haloT.localScale = Vector3.one * R * (1f + HaloK);
+            haloMat.SetVector(idCenter, pc); haloMat.SetFloat(idRadius, R); haloMat.SetFloat("_HaloK", HaloK);
+            planetMat.SetVector(idCenter, pc); planetMat.SetFloat(idRadius, R);
             if (b.ring)
             {
-                ringT.position = pc; ringT.localScale = Vector3.one * R * 4.6f;
+                ringT.position = pc; ringT.localScale = Vector3.one * R * RingScale;
                 ringT.rotation = Quaternion.Euler(b.ringTilt, 0f, 8f) * Quaternion.Euler(90f, 0f, 0f);
-                ringMat.SetVector("_Center", pc); ringMat.SetFloat("_Radius", R);
+                ringMat.SetVector(idCenter, pc); ringMat.SetFloat(idRadius, R);
+                Vector3 rn = ringT.forward;
+                planetMat.SetVector("_RingN", new Vector4(rn.x, rn.y, rn.z, 1f)); planetMat.SetFloat("_RingOut", R * RingScale * 0.5f);
             }
+            else planetMat.SetVector("_RingN", new Vector4(0f, 1f, 0f, 0f));
+            // nebula: one cube face a frame after a change of battlefield, then fade it in
+            if (bakeFace < 6) BakeFace(bakeFace++);
+            else if (nebFade < 1f) { nebFade = Mathf.Min(1f, nebFade + rdt * 1.6f); skyMat.SetFloat("_NebFade", nebFade); }
             if (b.moon)
             {
                 float mr = PlanetDist * 0.8f * Mathf.Tan(b.moonDeg * Mathf.Deg2Rad);

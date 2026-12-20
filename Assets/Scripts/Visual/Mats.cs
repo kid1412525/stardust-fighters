@@ -48,7 +48,7 @@ namespace Star
             }
             Wreck = NewHull(0, 3f, 0.6f, 0.05f, 20f);
             Wreck.SetColor("_Color", new Color(0.16f, 0.15f, 0.15f));
-            Wreck.SetFloat("_Damage", 0.8f); Wreck.SetFloat("_DmgScale", 0.35f); Wreck.SetFloat("_Heat", 0.25f);
+            Wreck.SetFloat("_Damage", 0.8f); Wreck.SetFloat("_DmgScale", 0.35f); Wreck.SetFloat("_Heat", 0.12f);
             Rock = NewHull(0, 30f, 0f, 0.02f, 10f);
             Rock.SetFloat("_Rim", 0.5f);
             SmokeTrail = new Material(ShTrail);
@@ -58,7 +58,8 @@ namespace Star
             {
                 Bolt[0, t] = NewBolt(TeamGlow[t], Color.white, 5.5f);
                 Bolt[1, t] = NewBolt(Color.Lerp(new Color(1f, 0.72f, 0.28f), TeamGlow[t], 0.35f), new Color(1f, 0.95f, 0.8f), 4.2f);
-                Bolt[2, t] = NewBolt(Color.Lerp(TeamGlow[t], t == 0 ? new Color(0.5f, 0.6f, 1f) : new Color(1f, 0.5f, 0.2f), 0.3f), Color.white, 7.5f);
+                Bolt[2, t] = NewBolt(Color.Lerp(TeamGlow[t], t == 0 ? new Color(0.5f, 0.6f, 1f) : new Color(1f, 0.5f, 0.2f), 0.3f), Color.Lerp(TeamGlow[t], Color.white, 0.7f), 5.2f);
+                Bolt[2, t].SetFloat("_Beam", 1f);
             }
         }
 
