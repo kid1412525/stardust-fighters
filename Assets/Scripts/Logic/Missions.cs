@@ -1,5 +1,5 @@
 // The five missions: fleets, start positions, reinforcement waves, briefing text, radio beats, Red difficulty.
-// Coordinates: Blue starts around z = -2250 facing +Z, Red around z = +2250 facing -Z (4.5 km apart, offset in height).
+// Coordinates: Blue starts around z = -1300 facing +Z, Red around z = +1300 facing -Z (2.6 km apart, offset in height).
 using UnityEngine;
 
 namespace Star
@@ -34,8 +34,8 @@ namespace Star
         public string[] lines;
         public string blueFleet, redFleet;
         public Objective objective;
-        public float par;               // seconds, for the rank
-        public int killTarget;          // player kills for a good rank
+        public float par;               // seconds, for the rank: full points up to here, none from half as long again
+        public int killTarget;          // player kills for full points (the flagship's flak counts while he commands)
         public float arena = 7000f;
         public int seed;
         public ShipSpawn[] blue, red;
@@ -43,6 +43,8 @@ namespace Star
         public FleetMods redMods;
         public float redReserveMul = 1f;
         public int blueCraftCap = 36, redCraftCap = 40;
+        // the standing air battle: fighters each side keeps in the air, without end (while the player flies / commands)
+        public int airRed = 10, airBlue = 7, airRedIdle = 4, airBlueIdle = 4;
         public string[] startRadio;     // speaker, line, team ("B"/"R") triplets
         public string victoryLine, defeatLine;
         public string hintAtStart;      // missions ≥ 2: one short reminder hint (null = none)
@@ -50,8 +52,8 @@ namespace Star
 
     public static class Missions
     {
-        public static readonly Vector3 BlueBase = new Vector3(0f, -120f, -2250f);
-        public static readonly Vector3 RedBase = new Vector3(260f, 150f, 2250f);
+        public static readonly Vector3 BlueBase = new Vector3(0f, -120f, -1300f);
+        public static readonly Vector3 RedBase = new Vector3(260f, 150f, 1300f);
         public const float BlueYaw = 0f, RedYaw = 180f;
 
         public static string[] Names()
@@ -90,7 +92,7 @@ namespace Star
                 blueFleet = "〈大和〉（旗艦・戦艦）\n〈雪風〉〈陽炎〉（駆逐艦）",
                 redFleet = "〈プリンツ・オイゲン〉（巡洋艦）\n〈フレッチャー〉〈Z23〉（駆逐艦）",
                 objective = Objective.DestroyAll,
-                par = 330f, killTarget = 6, seed = 1101, arena = 6500f,
+                par = 195f, killTarget = 35, seed = 1101, arena = 6500f,
                 blue = new[]
                 {
                     new ShipSpawn(ShipClass.Battleship, "大和", 0, 0, 0, flag: true),
@@ -104,11 +106,12 @@ namespace Star
                     new ShipSpawn(ShipClass.Frigate, "Z23", 700, 80, 250, key: true),
                 },
                 waves = new Wave[0],
-                redMods = Mods(0.55f, 1.15f, 0.6f, 1.6f, 1.5f, 0.65f, 0.8f, 1.5f),
+                redMods = Mods(0.55f, 1.15f, 0.6f, 2.9f, 1.8f, 0.65f, 0.8f, 1.5f),
                 redReserveMul = 0.6f, blueCraftCap = 24, redCraftCap = 10,
+                airRed = 9, airBlue = 6, airRedIdle = 3, airBlueIdle = 3,
                 startRadio = new[]
                 {
-                    "通信士", "敵哨戒部隊、距離四千五百。全艦、砲戦用意！", "B",
+                    "通信士", "敵哨戒部隊、距離二千六百。全艦、砲戦用意！", "B",
                     "〈雪風〉", "〈雪風〉、配置につきました。いつでもいけます！", "B",
                     "敵通信（傍受）", "蒼星の戦艦だと……？ 全艦、迎撃態勢！", "R",
                 },
@@ -131,7 +134,7 @@ namespace Star
                 blueFleet = "〈大和〉（旗艦・戦艦）\n〈高雄〉〈愛宕〉（巡洋艦）\n〈不知火〉（駆逐艦）",
                 redFleet = "〈ヒッパー〉（旗艦・航空巡洋艦）\n〈ボルチモア〉（巡洋艦）\n〈フレッチャー〉〈ジョンストン〉（駆逐艦）\n※ 多数の艦載機",
                 objective = Objective.SinkKeys,
-                par = 420f, killTarget = 12, seed = 2202,
+                par = 215f, killTarget = 60, seed = 2202,
                 blue = new[]
                 {
                     new ShipSpawn(ShipClass.Battleship, "大和", 0, 0, 0, flag: true),
@@ -147,8 +150,9 @@ namespace Star
                     new ShipSpawn(ShipClass.Frigate, "ジョンストン", 0, -180, 650),
                 },
                 waves = new Wave[0],
-                redMods = Mods(0.8f, 1.05f, 0.9f, 1.8f, 1.6f, 0.9f, 0.95f, 0.8f),
+                redMods = Mods(1.1f, 1.05f, 0.9f, 2.6f, 1.6f, 0.9f, 0.95f, 0.8f),
                 redReserveMul = 3.2f, blueCraftCap = 36, redCraftCap = 40,
+                airRed = 13, airBlue = 8, airRedIdle = 5, airBlueIdle = 4,
                 startRadio = new[]
                 {
                     "通信士", "敵艦隊より多数の機影！ 艦載機の大編隊です！", "B",
@@ -175,13 +179,13 @@ namespace Star
                 blueFleet = "〈大和〉（旗艦・戦艦）　〈長門〉（戦艦）\n〈摩耶〉（巡洋艦）\n〈陽炎〉〈島風〉（駆逐艦）",
                 redFleet = "前衛：〈ボルチモア〉（巡洋艦）〈Z23〉〈Z25〉（駆逐艦）\n※ 増援の跳躍が予想される",
                 objective = Objective.DestroyAll,
-                par = 480f, killTarget = 12, seed = 3303,
+                par = 285f, killTarget = 50, seed = 3303,
                 blue = new[]
                 {
                     new ShipSpawn(ShipClass.Battleship, "大和", 0, 0, 0, flag: true),
-                    new ShipSpawn(ShipClass.Battleship, "長門", -850, 80, -150),
+                    new ShipSpawn(ShipClass.Battleship, "長門", -880, 80, -250),
                     new ShipSpawn(ShipClass.Cruiser, "摩耶", 800, -70, 200),
-                    new ShipSpawn(ShipClass.Frigate, "陽炎", -500, -150, 750),
+                    new ShipSpawn(ShipClass.Frigate, "陽炎", -640, -150, 660),
                     new ShipSpawn(ShipClass.Frigate, "島風", 450, 160, -800),
                 },
                 red = new[]
@@ -194,7 +198,7 @@ namespace Star
                 {
                     new Wave
                     {
-                        minTime = 45f, time = 120f, afterRedLosses = 1, behindBlue = false, side = 2600f,
+                        minTime = 45f, time = 120f, afterRedLosses = 1, behindBlue = false, side = 1560f,
                         banner = "敵増援、跳躍出現", sub = "右舷側面より巡洋艦部隊",
                         speaker = "通信士", line = "右舷に跳躍反応！ 敵の増援です！",
                         ships = new[]
@@ -206,7 +210,7 @@ namespace Star
                     },
                     new Wave
                     {
-                        minTime = 120f, time = 260f, afterRedLosses = 4, behindBlue = true, side = -400f,
+                        minTime = 120f, time = 260f, afterRedLosses = 4, behindBlue = true, side = -240f,
                         banner = "敵旗艦出現", sub = "戦艦〈ティルピッツ〉　艦隊後方に跳躍",
                         speaker = "通信士", line = "後方に大型艦の跳躍反応……戦艦〈ティルピッツ〉です！ 挟まれました！",
                         ships = new[]
@@ -216,8 +220,9 @@ namespace Star
                         },
                     },
                 },
-                redMods = Mods(1f, 1f, 0.95f, 1.05f, 1f, 0.95f, 1f, 1f),
+                redMods = Mods(1.05f, 1f, 0.95f, 1.35f, 1f, 0.95f, 1f, 1f),
                 redReserveMul = 1.1f, blueCraftCap = 36, redCraftCap = 34,
+                airRed = 12, airBlue = 8, airRedIdle = 4, airBlueIdle = 4,
                 startRadio = new[]
                 {
                     "通信士", "回廊前方に敵前衛。数は三。……静かすぎますね。", "B",
@@ -225,7 +230,7 @@ namespace Star
                 },
                 victoryLine = "回廊の敵、すべて沈黙。航路は拓かれました！",
                 defeatLine = "回廊の闇に、〈大和〉の灯が消えていく……",
-                hintAtStart = "R で敵艦を順に目標指示　増援が来たら脅威の大きい艦から集中攻撃を",
+                hintAtStart = "R で集中攻撃する敵艦を切替　増援が来たら脅威の大きい艦から集中攻撃を",
             },
             // ───────────── 4: battleship duel ─────────────
             new MissionDef
@@ -243,14 +248,14 @@ namespace Star
                 blueFleet = "〈大和〉（旗艦・戦艦）　〈武蔵〉（戦艦）\n〈高雄〉〈鳥海〉（巡洋艦）\n〈雪風〉〈不知火〉（駆逐艦）",
                 redFleet = "〈ビスマルク〉（旗艦・戦艦）　〈アイオワ〉（戦艦）\n〈ボルチモア〉（巡洋艦）\n〈フレッチャー〉〈Z23〉（駆逐艦）",
                 objective = Objective.SinkKeys,
-                par = 480f, killTarget = 12, seed = 4404,
+                par = 260f, killTarget = 45, seed = 4404,
                 blue = new[]
                 {
                     new ShipSpawn(ShipClass.Battleship, "大和", 0, 0, 0, flag: true),
-                    new ShipSpawn(ShipClass.Battleship, "武蔵", -900, 90, -200),
-                    new ShipSpawn(ShipClass.Cruiser, "高雄", 850, -80, 250),
-                    new ShipSpawn(ShipClass.Cruiser, "鳥海", -600, -160, 850),
-                    new ShipSpawn(ShipClass.Frigate, "雪風", 600, 170, 850),
+                    new ShipSpawn(ShipClass.Battleship, "武蔵", -930, 90, -300),
+                    new ShipSpawn(ShipClass.Cruiser, "高雄", 880, -80, -100),
+                    new ShipSpawn(ShipClass.Cruiser, "鳥海", -680, -160, 690),
+                    new ShipSpawn(ShipClass.Frigate, "雪風", 650, 170, 690),
                     new ShipSpawn(ShipClass.Frigate, "不知火", 300, 220, -900),
                 },
                 red = new[]
@@ -262,8 +267,9 @@ namespace Star
                     new ShipSpawn(ShipClass.Frigate, "Z23", 1150, -120, 600),
                 },
                 waves = new Wave[0],
-                redMods = Mods(0.9f, 1f, 0.95f, 0.95f, 0.95f, 1f, 1f, 0.95f),
+                redMods = Mods(0.87f, 1f, 0.95f, 1.17f, 0.95f, 1f, 1f, 0.95f),
                 redReserveMul = 1.2f, blueCraftCap = 40, redCraftCap = 40,
+                airRed = 13, airBlue = 9, airRedIdle = 5, airBlueIdle = 5,
                 startRadio = new[]
                 {
                     "通信士", "敵戦艦二、確認。〈ビスマルク〉と〈アイオワ〉です！", "B",
@@ -272,7 +278,7 @@ namespace Star
                 },
                 victoryLine = "敵戦艦二隻、撃沈！ 火星軌道の制宙権はこちらのものです！",
                 defeatLine = "〈大和〉、火星の赤い空に散る……",
-                hintAtStart = "Space の一斉射撃は全砲門が揃った瞬間に　右クリックで目標指示し艦隊の火力を集中",
+                hintAtStart = "Space の一斉射撃は全砲門が揃った瞬間に　右クリックで敵艦を指し、艦隊の火力を集中",
             },
             // ───────────── 5: the dreadnought ─────────────
             new MissionDef
@@ -290,15 +296,15 @@ namespace Star
                 blueFleet = "〈大和〉（旗艦・戦艦）　〈武蔵〉〈長門〉（戦艦）\n〈愛宕〉（巡洋艦）\n〈雪風〉〈島風〉（駆逐艦）",
                 redFleet = "護衛：〈ミズーリ〉（戦艦）〈プリンツ・オイゲン〉（巡洋艦）\n〈フレッチャー〉〈Z23〉（駆逐艦）\n本隊：超弩級戦艦〈モンタナ〉ほか",
                 objective = Objective.SinkKeys,
-                par = 560f, killTarget = 15, seed = 5505, arena = 7500f,
+                par = 430f, killTarget = 70, seed = 5505, arena = 7500f,
                 blue = new[]
                 {
                     new ShipSpawn(ShipClass.Battleship, "大和", 0, 0, 0, flag: true),
-                    new ShipSpawn(ShipClass.Battleship, "武蔵", -950, 90, -150),
-                    new ShipSpawn(ShipClass.Battleship, "長門", 950, -90, -150),
-                    new ShipSpawn(ShipClass.Cruiser, "愛宕", 0, -200, 900),
-                    new ShipSpawn(ShipClass.Frigate, "雪風", -650, 180, 850),
-                    new ShipSpawn(ShipClass.Frigate, "島風", 650, 200, -900),
+                    new ShipSpawn(ShipClass.Battleship, "武蔵", -950, 90, -300),
+                    new ShipSpawn(ShipClass.Battleship, "長門", 950, -90, -300),
+                    new ShipSpawn(ShipClass.Cruiser, "愛宕", -680, -200, 690),
+                    new ShipSpawn(ShipClass.Frigate, "雪風", 660, 180, 690),
+                    new ShipSpawn(ShipClass.Frigate, "島風", 300, 200, -900),
                 },
                 red = new[]
                 {
@@ -311,7 +317,7 @@ namespace Star
                 {
                     new Wave
                     {
-                        minTime = 70f, time = 150f, afterRedLosses = 2, behindBlue = false, side = 0f,
+                        minTime = 75f, time = 210f, afterRedLosses = 3, behindBlue = false, side = 0f,
                         banner = "超弩級戦艦〈モンタナ〉出現", sub = "赫灼艦隊旗艦　跳躍完了",
                         speaker = "通信士", line = "超大型の跳躍反応……〈モンタナ〉です！ な、なんて大きさだ……！",
                         ships = new[]
@@ -321,8 +327,9 @@ namespace Star
                         },
                     },
                 },
-                redMods = Mods(1.05f, 0.95f, 1.05f, 1f, 1f, 1.05f, 1.05f, 0.9f),
+                redMods = Mods(0.97f, 1f, 1f, 1.24f, 1f, 1.05f, 1f, 0.9f),
                 redReserveMul = 1.25f, blueCraftCap = 40, redCraftCap = 45,
+                airRed = 15, airBlue = 10, airRedIdle = 6, airBlueIdle = 5,
                 startRadio = new[]
                 {
                     "通信士", "敵護衛艦隊を捕捉。〈モンタナ〉の反応はまだありません。", "B",

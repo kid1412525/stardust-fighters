@@ -12,7 +12,8 @@ namespace UnityEngine.InputSystem
         public class ButtonControl { public bool isPressed => false; public bool wasPressedThisFrame => false; public bool wasReleasedThisFrame => false; public float ReadValue() => 0f; }
         public class KeyControl : ButtonControl { }
         public class Vector2Control { public Vector2 ReadValue() => default; }
-        public class StickControl : Vector2Control { }
+        public class StickControl : Vector2Control { public ButtonControl up, down, left, right; }
+        public class DpadControl : Vector2Control { public ButtonControl up, down, left, right; }
         public class AxisControl { public float ReadValue() => 0f; }
     }
     public enum Key { None, Space, Enter, Escape, LeftShift, RightShift, Tab, A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Digit1, Digit2, Digit3, Digit4, UpArrow, DownArrow, LeftArrow, RightArrow, F1, F2, F3, F4, F5 }
@@ -33,7 +34,8 @@ namespace UnityEngine.InputSystem
     {
         public static Gamepad current => null;
         public Controls.StickControl leftStick, rightStick;
-        public Controls.ButtonControl buttonSouth, buttonEast, buttonWest, buttonNorth, leftShoulder, rightShoulder, leftTrigger, rightTrigger, startButton, selectButton;
+        public Controls.DpadControl dpad;
+        public Controls.ButtonControl buttonSouth, buttonEast, buttonWest, buttonNorth, leftShoulder, rightShoulder, leftTrigger, rightTrigger, startButton, selectButton, leftStickButton, rightStickButton;
     }
 }
 
@@ -89,8 +91,10 @@ namespace UnityEngine.Rendering.Universal
     public class LiftGammaGain : VolumeComponent { public Vector4Parameter lift, gamma, gain; }
     public class SplitToning : VolumeComponent { public ColorParameter shadows, highlights; public ClampedFloatParameter balance; }
     public class ShadowsMidtonesHighlights : VolumeComponent { public Vector4Parameter shadows, midtones, highlights; }
+    public enum CameraRenderType { Base, Overlay }
     public class UniversalAdditionalCameraData : MonoBehaviour
     {
+        public CameraRenderType renderType { get; set; } public List<Camera> cameraStack => null; public bool requiresColorTexture, requiresDepthTexture;
         public bool renderPostProcessing, renderShadows, stopNaN, dithering;
         public AntialiasingMode antialiasing; public AntialiasingQuality antialiasingQuality;
         public LayerMask volumeLayerMask;
@@ -104,3 +108,10 @@ namespace UnityEngine.Rendering.Universal
     public static class UniversalRenderPipeline { public static UniversalRenderPipelineAsset asset => null; }
     public static class CameraExtensions { public static UniversalAdditionalCameraData GetUniversalAdditionalCameraData(this Camera c) => null; }
 }
+
+#if NO_HANDS
+namespace Star
+{
+    public static class Hands { public static bool On => false; public static System.Func<string, float, UnityEngine.Vector3> Where; public static void Init(int part) { } public static void Tick(float udt) { } }
+}
+#endif

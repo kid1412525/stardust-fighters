@@ -174,15 +174,16 @@ def laser_red(rng, v=0):
 
 
 def flak(rng, v=0):
+    """40 mm: a hard crack in front, a short bark, and the report running off."""
     p = [1.0, 0.9, 1.12][v]
-    th = thud(200 * p, 95, 0.1, rng, click=0.2, tau=0.012) * 0.45
-    n = ns(0.12)
-    cr = bp(white(n, rng), 900 * p, 6500) * decay_env(n, 0.035, 0.0015) * 1.3
-    m = ns(0.14)
-    body = svf(pink(m, rng), 430 * p, 2.0, "bp") * decay_env(m, 0.07, 0.0008) * 0.9
-    k = ns(0.2)
-    tail = lp(white(k, rng), 1400) * decay_env(k, 0.14, 0.003) * 0.22
-    return sat(mix(th, cr, body, tail, crack(rng, 0.002, 3000, 0.5)), 1.8)
+    th = thud(200 * p, 80, 0.16, rng, click=0.3, tau=0.014) * 0.7
+    n = ns(0.05)
+    cr = hp(white(n, rng), 1700) * decay_env(n, 0.016, 0.0002) * 1.5
+    m = ns(0.16)
+    body = svf(pink(m, rng), 520 * p, 1.6, "bp") * decay_env(m, 0.09, 0.0008) * 1.0
+    tail = blast(rng, 0.42, [(0, 3200), (0.1, 1200), (0.42, 300)], [(0, 0), (0.004, 1), (0.08, 0.35), (0.42, 0)]) * 0.34
+    slap = blast(rng, 0.2, [(0, 2200), (0.2, 500)], [(0, 0), (0.004, 1), (0.2, 0)]) * 0.16
+    return sat(mix(th, cr, body, tail, (slap, [0.085, 0.1, 0.075][v]), crack(rng, 0.003, 3500, 1.1)), 1.35)
 
 
 def main_charge(rng, v=0):
@@ -200,11 +201,9 @@ def main_charge(rng, v=0):
 
 
 def main_fire(rng, v=0):
-    """The signature: naval-gun thump + energy crack + rolling tail."""
+    """The signature, in three layers: the crack of the discharge, the blow of the gun, and the report rolling away for seconds."""
     p = [1.0, 0.9, 1.08][v]
-    sub = thud(98 * p, 30 * p, 1.35, rng, click=0.0, tau=0.075)
-    bl = blast(rng, 1.0, [(0, 7500), (0.05, 2300), (0.35, 600), (1.0, 180)],
-               [(0, 0), (0.002, 1), (0.08, 0.55), (0.3, 0.22), (1.0, 0)])
+    # 1  crack
     k = ns(0.12)
     cr2 = bp(white(k, rng), 1500, 7500) * decay_env(k, 0.055, 0.0004)
     zn = ns(0.4)
@@ -212,19 +211,40 @@ def main_fire(rng, v=0):
     zf = (110 + 2800 * np.exp(-zt / 0.045)) * p
     zap = (saw(zf, zn, rng.uniform()) * 0.5 + np.sin(phase(zf * 0.5, zn)) * 0.6)
     zap = svf(zap, 300 + 6500 * np.exp(-zt / 0.07), 1.1, "lp") * decay_env(zn, 0.32, 0.001)
-    el = grains(0.4, 1400, rng, 3000, 10000, (0.0006, 0.003), [1.0, 0.6, 0.3, 0.1, 0.0])
-    wn = ns(0.9)
+    el = grains(0.5, 1500, rng, 3000, 10000, (0.0006, 0.003), [1.0, 0.6, 0.3, 0.1, 0.0])
+    # 2  blow
+    sub = thud(94 * p, 27 * p, 1.9, rng, click=0.0, tau=0.095)
+    body = thud(190 * p, 80 * p, 0.45, rng, click=0.0, tau=0.035)
+    bl = blast(rng, 1.3, [(0, 7500), (0.05, 2500), (0.4, 700), (1.3, 180)],
+               [(0, 0), (0.002, 1), (0.09, 0.6), (0.4, 0.26), (1.3, 0)])
+    wn = ns(1.3)
     wt = tvec(wn)
     vw = saw(62 * p, wn, rng.uniform()) + 0.8 * np.sin(phase(31 * p, wn))
-    vw = svf(vw, 160 + 1300 * np.exp(-wt / 0.12), 1.2, "lp") * decay_env(wn, 0.75, 0.004)
-    rb = rumble(rng, 1.7, 160, [(0, 0), (0.04, 1), (0.45, 0.65), (1.7, 0)], wobble=0.45, rate=5.0)
-    echo_t = [0.23, 0.27, 0.2][v]
-    echo = blast(rng, 0.7, [(0, 1500), (0.7, 150)], [(0, 0), (0.01, 1), (0.2, 0.35), (0.7, 0)])
-    body = thud(190 * p, 85 * p, 0.4, rng, click=0.0, tau=0.03)
-    x = mix((sub, 0, 0.75), (body, 0, 0.6), (bl, 0, 1.1), crack(rng, 0.005, 2000, 1.0), (cr2, 0, 0.7), (zap, 0.003, 0.5),
-            (el, 0.004, 0.32), (vw, 0.0, 0.5), (rb, 0.0, 0.55), (echo, echo_t, 0.25))
-    x = sat(x * 1.2, 1.8)
-    return verb(x, "void", 0.1)
+    vw = svf(vw, 160 + 1300 * np.exp(-wt / 0.15), 1.2, "lp") * decay_env(wn, 1.1, 0.004)
+    # 3  report
+    rb = rumble(rng, 4.2, 190, [(0, 0), (0.05, 1), (0.6, 0.72), (1.8, 0.42), (4.2, 0)], wobble=0.6, rate=4.0)
+    far = [[0.34, 0.95, 1.75], [0.41, 1.08, 1.95], [0.30, 0.86, 1.6]][v]
+    rolls = [(blast(rng, d, [(0, f), (d, 130)], [(0, 0), (0.05, 1), (d * 0.35, 0.45), (d, 0)]), tt, a)
+             for tt, d, f, a in zip(far, (0.9, 1.3, 1.7), (1700, 1000, 650), (0.42, 0.36, 0.28))]
+    x = mix((sub, 0, 0.85), (body, 0, 0.6), (bl, 0, 1.0), crack(rng, 0.005, 2000, 1.0), (cr2, 0, 0.75), (zap, 0.003, 0.5),
+            (el, 0.004, 0.34), (vw, 0.0, 0.45), (rb, 0.0, 0.75), *rolls)
+    x = sat(x * 1.05, 1.5)
+    return verb(x, "void", 0.16)
+
+
+def salvo_fire(rng, v=0):
+    """The whole main battery on one order: three hammer blows running together, then the sky giving it back."""
+    parts = []
+    for i, tt in enumerate((0.0, 0.075, 0.17)):
+        q = (1.0, 0.88, 0.78)[i]
+        parts += [(thud(88 * q, 23, 2.4, rng, click=0.0, tau=0.12), tt, 0.8), (thud(170 * q, 60, 0.6, rng, click=0.0, tau=0.05), tt, 0.55),
+                  (blast(rng, 1.7, [(0, 8000), (0.06, 2600), (0.5, 650), (1.7, 140)], [(0, 0), (0.002, 1), (0.12, 0.6), (0.6, 0.28), (1.7, 0)]), tt, 0.75),
+                  (crack(rng, 0.008, 1700, 1.0), tt, 0.9), (grains(0.7, 1500, rng, 2500, 9000, (0.0008, 0.004), [1.0, 0.6, 0.3, 0.1, 0.0]), tt, 0.25)]
+    parts.append((rumble(rng, 5.6, 170, [(0, 0), (0.08, 1), (1.0, 0.8), (2.8, 0.45), (5.6, 0)], wobble=0.6, rate=3.0), 0, 0.9))
+    for tt, d, f, a in ((0.55, 1.2, 1700, 0.45), (1.3, 1.6, 950, 0.42), (2.4, 2.0, 600, 0.32)):
+        parts.append((blast(rng, d, [(0, f), (d, 110)], [(0, 0), (0.07, 1), (d * 0.35, 0.45), (d, 0)]), tt, a))
+    parts.append((creak(rng, 1.6, 30, 18, (95.0, 210.0, 420.0), q=7.0), 0.5, 0.22))          # the hull takes it
+    return verb(sat(mix(*parts), 1.45), "void", 0.2)
 
 
 def missile_launch(rng, v=0):
@@ -242,19 +262,18 @@ def missile_launch(rng, v=0):
 
 
 def torpedo_launch(rng, v=0):
-    dur = 1.6
+    """Clamp opens – a breath – the motor lights and draws away: three events, one after the other."""
+    dur = 1.7
     n = ns(dur)
     t = tvec(n)
-    clunk = mix(anvil(0.9, rng, 205.0, 0.4) * 0.6, thud(115, 45, 0.3, rng, click=0.5) * 0.8)
-    thoom = thud(72, 30, 1.0, rng, click=0.0, tau=0.08)
+    clunk = mix(anvil(0.5, rng, 205.0, 0.35) * 0.5, thud(115, 45, 0.22, rng, click=0.5) * 0.8)
     f = 70 * (150 / 70) ** np.minimum(t / 1.2, 1.0)
-    hum = svf(saw(f, n) + 0.7 * saw(f * 1.5, n), 350 + 400 * t / dur, 1.0, "lp")
-    hum *= env(n, [(0, 0), (0.15, 0.6), (0.9, 1.0), (dur, 0)])
-    rr = (lp(brown(n, rng), 420) / 0.5 + svf(pink(n, rng), 300 + 900 * np.minimum(t / 0.6, 1), 1.0, "bp") * 0.8)
-    rr *= env(n, [(0, 0), (0.12, 0.3), (0.55, 1.0), (dur, 0)])
-    wh = sweep_noise(1.4, [(0, 300), (0.5, 1400), (1.4, 450)], 1.0, [(0, 0), (0.45, 1), (1.4, 0)], rng, "pink")
-    x = mix(clunk, (thoom, 0.0, 0.9), (hum, 0.0, 0.3), (rr / (peak(rr) + 1e-9), 0.0, 0.5), (wh, 0.1, 0.4))
-    return verb(sat(x, 1.5), "room", 0.1)
+    hum = svf(saw(f, n) + 0.7 * saw(f * 1.5, n), 350 + 400 * t / dur, 1.0, "lp") * env(n, [(0, 0), (0.05, 1.0), (0.5, 0.6), (dur, 0)])
+    light = mix(thud(84, 32, 0.6, rng, click=0.3, tau=0.05), (blast(rng, 0.5, [(0, 5000), (0.5, 500)], [(0, 0), (0.004, 1), (0.12, 0.4), (0.5, 0)]), 0, 0.8))
+    rr = lp(brown(n, rng), 380) * env(n, [(0, 0), (0.03, 1), (0.5, 0.45), (dur, 0)])
+    wh = sweep_noise(dur, [(0, 2600), (0.4, 1500), (dur, 350)], 0.9, [(0, 0), (0.03, 1), (0.5, 0.4), (dur, 0)], rng, "pink")
+    x = mix((clunk, 0.0, 0.8), (light, 0.24, 1.0), (hum, 0.24, 0.16), (rr / (peak(rr) + 1e-9), 0.24, 0.4), (wh, 0.25, 0.35))
+    return verb(sat(x, 1.2), "room", 0.1)
 
 
 # ───────────────────────────── impacts ─────────────────────────────
@@ -347,27 +366,28 @@ def explode_huge(rng, v=0):
     cr = grains(3.4, 220, rng, 600, 4000, (0.002, 0.01), [1, 0.9, 0.7, 0.5, 0.3, 0.1, 0])
     x = mix(crack(rng, 0.008, 1800, 1.0), (bm, 0, 1.0), (bl, 0, 0.9), (ring, 0.02, 0.22),
             *[(c, tt) for c, tt in zip(chain, times)], (rb, 0, 0.85), (gr, 1.0, 0.25), (db, 0.05, 0.3), (cr, 0.05, 0.4))
-    return verb(sat(x * 1.5, 2.4), "void", 0.16)
+    return verb(sat(x * 1.1, 1.45), "void", 0.18)
 
 
 def breakup(rng, v=0):
-    dur = 5.0
-    rb = rumble(rng, dur, 130, [(0, 0), (0.3, 1), (4.0, 0.8), (dur, 0)], wobble=0.5, rate=2.0)
-    parts = [(rb, 0, 0.7)]
-    for tt, d, f0, f1 in ((0.15, 1.8, 42, 24), (1.5, 2.0, 36, 18), (2.9, 1.9, 48, 26)):
-        parts.append((creak(rng, d, f0, f1, q=8.0), tt, 0.45))
-    for tt, d in ((0.8, 0.5), (2.3, 0.7), (3.7, 0.55)):
-        k = ns(d)
-        jag = grains(d, 900, rng, 700, 3500, (0.002, 0.012), [0.2, 1, 0.7, 1, 0.4, 0])[:k]
-        tear = sat(jag * 3.0, 2.0) + bp(white(k, rng), 900, 2600) * env(k, [(0, 0), (d * 0.3, 0.5), (d, 0)]) * 0.3
-        parts.append((tear, tt, 0.35))
-    for _ in range(6):
-        parts.append((pop_burst(rng, rng.uniform(0.4, 0.8)) * rng.uniform(0.15, 0.35), rng.uniform(0.3, 4.3)))
-    for tt in (0.05, 1.9, 3.4):
-        parts.append((thud(62, 28, 0.9, rng, click=0.3, tau=0.06) * 0.6, tt))
+    """A hull giving way: strain, the first frames go, then the long tear, and pieces drifting off. Nothing comes twice."""
+    dur = 5.4
+    rb = rumble(rng, dur, 130, [(0, 0), (0.15, 0.8), (1.6, 1.0), (2.4, 0.7), (dur, 0)], wobble=0.7, rate=1.7)
+    parts = [(rb, 0, 0.75), (thud(70, 30, 0.8, rng, click=0.5, tau=0.05), 0.0, 0.5)]
+    parts.append((creak(rng, 1.5, 30, 52, (150.0, 340.0, 640.0), q=9.0), 0.05, 0.5))                     # strain, rising
+    parts.append((creak(rng, 2.9, 54, 15, (105.0, 260.0, 470.0, 820.0), q=7.0), 1.65, 0.55))              # … and letting go
+    for tt, a, f in ((0.95, 0.5, 90), (1.13, 0.35, 120), (1.62, 1.0, 58)):                                # frames snapping, then the keel
+        parts.append((mix((thud(f, 26, 1.0, rng, click=0.6, tau=0.06), 0, 0.8), crack(rng, 0.007, 1600, 0.9), (modal(rng, f * 2.7, 0.7), 0, 0.3)), tt, a * 0.8))
+    d = 1.9
+    k = ns(d)
+    jag = grains(d, 1700, rng, 500, 3600, (0.002, 0.014), [0.1, 0.9, 1.0, 0.5, 0.75, 0.3, 0.1, 0])[:k]
+    parts.append((sat(jag * 2.2, 1.6) + bp(white(k, rng), 700, 2300) * env(k, [(0, 0), (0.25, 0.5), (d, 0)]) * 0.3, 1.7, 0.4))
+    for tt, z, a in ((2.05, 1.1, 0.5), (2.62, 0.6, 0.3), (3.5, 0.8, 0.26), (3.71, 0.45, 0.16)):
+        parts.append((pop_burst(rng, z), tt, a))
+    parts.append((debris(rng, 2.4, 34, 500, 3200, (0.05, 0.3), 1.2), 2.4, 0.3))
     x = mix(*parts)
-    x = x * env(x.size, [(0, 0), (0.12, 1), (4.6, 1), (5.1, 0), (max(5.2, x.size / SR + 0.01), 0)])
-    return verb(sat(x, 1.4), "hall", 0.18)
+    x = x * env(x.size, [(0, 0), (0.004, 1), (4.4, 1), (5.6, 0), (max(5.7, x.size / SR + 0.01), 0)])
+    return verb(sat(x, 1.3), "hall", 0.18)
 
 
 # ───────────────────────────── movement / world ─────────────────────────────
@@ -525,26 +545,58 @@ def dodge(rng, v=0):
     return mix((wh, 0, 0.9), (puff(), 0.0, 0.35), (puff(), 0.18, 0.3))
 
 
-def catapult(rng, v=0):
-    dur = 2.2
+# The start from the launch hall. The game counts for 1.5 s (SmallCraft.HallHold; the three signal lamps come on at 0.10, 0.55 and 1.00 s), then the
+# catapult throws the fighter 74 m down the hall in CAT_RUN seconds, evenly accelerated, and it is out in the open.
+CAT_RUN = 1.17
+
+
+def _signal(f, dur):
     n = ns(dur)
     t = tvec(n)
-    clamp = mix(anvil(1.0, rng, 240.0, 0.5) * 0.5, thud(130, 60, 0.25, rng, click=0.7) * 0.8,
-                hp(white(ns(0.3), rng), 3000) * decay_env(ns(0.3), 0.25, 0.002) * 0.3)
-    u = np.clip((t - 0.15) / 1.4, 0, 1)
-    f = 180 * (1600 / 180) ** u
-    whine = (np.sin(phase(f, n)) + 0.3 * svf(saw(f, n), f * 2.5, 0.7, "lp")) * env(n, [(0, 0), (0.15, 0), (0.4, 0.4), (1.5, 1.0), (1.8, 0.4), (dur, 0)])
-    thunks = []
-    tt, gap = 0.15, 0.18
-    while tt < 1.5:
-        thunks.append((thud(210, 120, 0.04, rng, click=0.2) * 0.25, tt))
-        tt += gap
-        gap = max(0.028, gap * 0.8)
-    roar = svf(pink(n, rng), 200 * (2500 / 200) ** np.clip(t / 1.6, 0, 1), 0.7, "lp") * env(n, [(0, 0), (0.15, 0.2), (1.5, 1), (dur, 0)])
-    wh = sweep_noise(0.7, [(0, 800), (0.25, 4000), (0.7, 1000)], 0.9, [(0, 0), (0.2, 1), (0.7, 0)], rng)
-    sub = lp(brown(n, rng), 120) * env(n, [(0, 0), (0.2, 0.3), (1.5, 1), (dur, 0)])
-    x = mix(clamp, (whine, 0, 0.22), mix(*thunks), (roar, 0, 0.6), (wh, 1.45, 0.5), (sub / (peak(sub) + 1e-9), 0, 0.45))
-    return verb(sat(x, 1.3), "cockpit", 0.15)
+    x = np.sin(2 * np.pi * f * t) + 0.35 * np.sin(2 * np.pi * 2 * f * t) + 0.12 * np.sin(2 * np.pi * 3 * f * t)
+    return x * env(n, [(0, 0), (0.004, 1), (dur * 0.7, 0.8), (dur, 0)])
+
+
+def bay_ready(rng, v=0):
+    """On the catapult: the shuttle takes up the strain, a hose lets go, the engine runs up against the holdback, three signals count."""
+    dur = 1.85
+    n = ns(dur)
+    t = tvec(n)
+    hook = mix(anvil(0.9, rng, 205.0, 0.35) * 0.4, thud(125, 52, 0.24, rng, click=0.7) * 0.9, (thud(170, 80, 0.12, rng, click=0.5) * 0.5, 0.11))
+    hiss = hp(white(ns(0.7), rng), 2400) * env(ns(0.7), [(0, 0), (0.03, 1), (0.2, 0.5), (0.7, 0)])
+    u = np.clip(t / 1.5, 0, 1)
+    f = 88 * 2.7 ** (u * u)
+    turb = svf(saw(f, n) * 0.5 + saw(f * 1.006, n, 0.37) * 0.5, f * 5, 0.8, "lp")
+    whine = 0.12 * np.sin(phase(f * 11.0, n)) + 0.07 * np.sin(phase(f * 16.03, n))
+    air = svf(pink(n, rng), 260 + 2100 * u * u, 0.7, "lp")
+    run = (turb * 0.32 + whine + air * 0.7) * env(n, [(0, 0.08), (0.35, 0.22), (1.4, 1.0), (1.55, 0.9), (dur, 0)])
+    rattle = grains(1.3, 60, rng, 700, 2600, (0.002, 0.008), [0.1, 0.2, 0.5, 1.0]) * 0.10       # the airframe shivers as the thrust comes on
+    beeps = mix(*[(_signal(698.46, 0.12), 0.09 + 0.45 * k) for k in range(3)])
+    x = verb(mix((hook, 0, 0.8), (hiss, 0.05, 0.16), (run, 0, 0.55), (rattle, 0.3), (beeps, 0, 0.30)), "hall", 0.14)
+    m = x.size
+    return x * env(m, [(0, 1), (1.6, 1), (2.15, 0), (m / SR, 0)])
+
+
+def catapult(rng, v=0):
+    """Release, the run down the hall over its deck joints, the shuttle in the buffers, and suddenly nothing around but space."""
+    T, dur = CAT_RUN, 2.7
+    n = ns(dur)
+    t = tvec(n)
+    u = np.clip(t / T, 0, 1)
+    snap = mix(anvil(1.0, rng, 185.0, 0.4) * 0.5, thud(150, 46, 0.36, rng, click=0.9), crack(rng, 0.005, 1800, 0.5))
+    steam = hp(white(ns(0.55), rng), 2000) * decay_env(ns(0.55), 0.45, 0.003)
+    f = 105 + 1350 * u
+    drive = (np.sin(phase(f, n)) + 0.35 * svf(saw(f, n), f * 2.5, 0.7, "lp")) * env(n, [(0, 0), (0.06, 0.35), (T * 0.92, 1), (T, 0.8), (T + 0.09, 0), (dur, 0)])
+    roar = svf(pink(n, rng), 240 + 3200 * u, 0.7, "lp") * env(n, [(0, 0), (0.05, 0.35), (T, 1), (T + 0.05, 0.55), (T + 0.6, 0.22), (dur, 0)])
+    sub = lp(brown(n, rng), 110) * env(n, [(0, 0), (0.05, 0.7), (T, 1), (T + 0.25, 0.45), (dur, 0)])
+    joints = [(thud(235, 110, 0.05, rng, click=0.35) * (0.14 + 0.03 * k), T * math.sqrt(8.0 * k / 74.0)) for k in range(1, 10)]
+    hall = verb(mix(snap, (steam, 0, 0.30), (drive, 0, 0.17), mix(*joints), (roar, 0, 0.55)), "hall", 0.24)
+    m = hall.size
+    hall = hall * env(m, [(0, 1), (T, 1), (T + 0.16, 0.42), (T + 0.55, 0.12), (T + 1.3, 0), (m / SR, 0)])       # the room falls away
+    buffers = mix(anvil(1.0, rng, 148.0, 0.8) * 0.55, thud(108, 36, 0.55, rng, click=0.9), debris(rng, 0.45, 12) * 0.22)
+    out = sweep_noise(1.0, [(0, 5600), (0.2, 2600), (1.0, 420)], 0.8, [(0, 0), (0.03, 1), (0.3, 0.45), (1.0, 0)], rng)
+    x = mix(hall, (sub / (peak(sub) + 1e-9), 0, 0.42), (buffers, T - 0.005, 0.7), (out, T - 0.03, 0.55), (_signal(1396.9, 0.2), 0, 0.10))
+    return sat(x, 1.3)
 
 
 def dock(rng, v=0):
@@ -623,6 +675,69 @@ def kill_confirm(rng, v=0):
     b = mix(glass(mtof(88), 0.4, 1.0, rng, t60=0.45), glass(mtof(100), 0.3, 1.0, rng, t60=0.2) * 0.3)
     th = thud(160, 90, 0.08, rng, click=0.2) * 0.3
     return verb(mix(tick(rng, 3000, 0.3, 0.01), th, (a, 0.0, 0.6), (b, 0.075, 0.7)), "room", 0.12)
+
+
+# ───────────── bridge gunnery: powder guns, the Type 3 shell, orders, hit markers ─────────────
+def san_fire(rng, v=0):
+    """Main battery firing a powder charge (no energy crack): a heavier, dirtier boom with a long rolling report."""
+    p = [1.0, 0.93][v]
+    sub = thud(84 * p, 24 * p, 1.7, rng, click=0.0, tau=0.10)
+    body = thud(150 * p, 58 * p, 0.6, rng, click=0.0, tau=0.045)
+    bl = blast(rng, 1.7, [(0, 5200), (0.05, 1900), (0.4, 520), (1.7, 130)], [(0, 0), (0.002, 1), (0.10, 0.70), (0.45, 0.30), (1.7, 0)], "brown")
+    air = blast(rng, 0.5, [(0, 6800), (0.12, 2600), (0.5, 700)], [(0, 0), (0.001, 1), (0.06, 0.45), (0.5, 0)])
+    rb = rumble(rng, 2.6, 130, [(0, 0), (0.05, 1), (0.8, 0.6), (2.6, 0)], wobble=0.55, rate=4.0)
+    ech = blast(rng, 1.0, [(0, 900), (1.0, 120)], [(0, 0), (0.02, 1), (0.3, 0.35), (1.0, 0)])
+    x = mix((sub, 0, 0.9), (body, 0, 0.7), (bl, 0, 1.0), (air, 0, 0.7), crack(rng, 0.006, 1500, 1.0), (rb, 0, 0.7), (ech, 0.34, 0.3), (ech * 0.6, 0.71, 0.2))
+    return verb(sat(x * 1.25, 2.0), "void", 0.14)
+
+
+def san_burst(rng, v=0):
+    """A Type 3 shell opening: a hard airburst, then hundreds of burning pellets hissing outward."""
+    p = [1.0, 1.1, 0.92][v]
+    hit = mix(crack(rng, 0.007, 1800, 1.0), (thud(170 * p, 60 * p, 0.5, rng, click=0.2, tau=0.03), 0, 0.8),
+              (blast(rng, 0.45, [(0, 6500), (0.08, 2100), (0.45, 400)], [(0, 0), (0.001, 1), (0.10, 0.4), (0.45, 0)]), 0, 0.9))
+    fizz = grains(1.9, 520, rng, 1800, 9500, (0.0008, 0.006), [0.2, 1.0, 0.75, 0.4, 0.18, 0.05, 0.0])
+    hiss = sweep_noise(1.9, [(0, 5200 * p), (0.5, 3600 * p), (1.9, 1500)], 0.8, [(0, 0), (0.05, 1), (0.5, 0.45), (1.9, 0)], rng, "pink")
+    return verb(sat(mix((hit, 0, 1.0), (fizz, 0.02, 0.55), (hiss, 0.0, 0.35)), 1.4), "void", 0.10)
+
+
+def sec_fire(rng, v=0):
+    """15.5 cm secondary: a sharp medium gun, quick enough to fire in strings."""
+    p = [1.0, 1.07, 0.94][v]
+    x = mix((thud(150 * p, 52 * p, 0.55, rng, click=0.0, tau=0.035), 0, 0.9),
+            (blast(rng, 0.5, [(0, 7000), (0.04, 2400), (0.5, 350)], [(0, 0), (0.001, 1), (0.07, 0.42), (0.5, 0)]), 0, 0.95),
+            crack(rng, 0.004, 2200, 0.9), (rumble(rng, 0.8, 190, [(0, 0), (0.02, 1), (0.8, 0)], wobble=0.3, rate=7.0), 0, 0.35))
+    return verb(sat(x * 1.15, 1.7), "void", 0.08)
+
+
+def shell_change(rng, v=0):
+    """Changing the main battery's ammunition: hoist rams, breech closes."""
+    ram = sweep_noise(0.34, [(0, 500), (0.34, 1500)], 1.6, [(0, 0), (0.05, 1), (0.28, 0.8), (0.34, 0)], rng, "pink") * 0.25
+    c1 = mix(modal(rng, 210, 0.5, t60s=(0.22, 0.16, 0.1, 0.07, 0.05)) * 0.6, thud(120, 60, 0.18, rng, click=0.5) * 0.7)
+    c2 = mix(modal(rng, 148, 0.8, t60s=(0.4, 0.26, 0.16, 0.1, 0.06)) * 0.7, thud(92, 44, 0.3, rng, click=0.6))
+    return verb(mix((c1, 0, 0.8), (ram, 0.07), (c2, 0.42, 1.0)), "room", 0.18)
+
+
+def telegraph(rng, v=0):
+    """Order acknowledged: two strokes of the engine-room telegraph's bell."""
+    a = bell(mtof(86), 0.9, 1.0, rng, t60=0.7)
+    return verb(mix((a, 0, 0.7), (bell(mtof(86), 1.1, 1.0, rng, t60=0.9), 0.17, 0.85), (tick(rng, 2600, 0.4, 0.012), 0), (tick(rng, 2600, 0.5, 0.012), 0.17)), "room", 0.12)
+
+
+def hit_tick(rng, v=0):
+    n = ns(0.06)
+    t = tvec(n)
+    x = np.sin(2 * np.pi * 1850 * t) * decay_env(n, 0.028, 0.0003) + 0.55 * np.sin(2 * np.pi * 3120 * t) * decay_env(n, 0.018, 0.0003)
+    k = ns(0.0016)
+    x[:k] += hp(white(k, rng), 2600) * 0.6
+    return x
+
+
+def hit_tick_kill(rng, v=0):
+    n = ns(0.22)
+    t = tvec(n)
+    x = np.sin(phase(1240 * (1 + 0.05 * np.exp(-t / 0.012)), n)) * decay_env(n, 0.13, 0.0004) + 0.5 * np.sin(2 * np.pi * 2480 * t) * decay_env(n, 0.07, 0.0004)
+    return verb(mix((thud(210, 95, 0.12, rng, click=0.4), 0, 0.7), (x, 0, 0.7), (x * 0.7, 0.055, 0.6)), "cockpit", 0.1)
 
 
 # ───────────────────────────── UI ─────────────────────────────
@@ -796,17 +911,17 @@ def loop_battle_far(rng):
 # name: (recipe, target loudness - loudest 400 ms window, LUFS-ish -, variants)
 SFX = {
     # world
-    "laser_blue": (laser_blue, -19.0, 3), "laser_red": (laser_red, -19.0, 3), "flak": (flak, -21.5, 3),
+    "laser_blue": (laser_blue, -19.0, 3), "laser_red": (laser_red, -19.0, 3), "flak": (flak, -20.0, 3),
     "main_charge": (main_charge, -18.0, 1), "main_fire": (main_fire, -13.0, 3),
-    "missile_launch": (missile_launch, -14.5, 2), "torpedo_launch": (torpedo_launch, -12.5, 1),
+    "missile_launch": (missile_launch, -14.5, 2), "torpedo_launch": (torpedo_launch, -13.5, 1),
     "hit_hull": (hit_hull, -18.0, 3), "hit_shield": (hit_shield, -18.0, 3), "hit_heavy": (hit_heavy, -13.0, 2),
     "explode_small": (explode_small, -13.5, 3), "explode_medium": (explode_medium, -12.0, 2),
-    "explode_large": (explode_large, -12.5, 2), "explode_huge": (explode_huge, -12.0, 1),
-    "breakup": (breakup, -12.0, 1), "flyby": (flyby, -14.0, 3), "warp_in": (warp_in, -12.0, 1),
+    "explode_large": (explode_large, -12.5, 2), "explode_huge": (explode_huge, -11.5, 1),
+    "breakup": (breakup, -13.0, 1), "flyby": (flyby, -14.0, 3), "warp_in": (warp_in, -12.0, 1),
     "hangar_launch": (hangar_launch, -14.0, 1),
     # logic / cockpit (2D)
     "player_hit": (player_hit, -15.0, 1), "player_shield_hit": (player_shield_hit, -18.5, 1),
-    "shield_down": (shield_down, -13.0, 1), "alarm": (alarm, -17.0, 1), "lock_tick": (lock_tick, -24.0, 1),
+    "shield_down": (shield_down, -13.0, 1), "alarm": (alarm, -13.5, 1), "lock_tick": (lock_tick, -24.0, 1),
     "lock_on": (lock_on, -18.0, 1), "missile_warning": (missile_warning, -17.0, 1), "boost": (boost, -13.5, 1),
     "dodge": (dodge, -15.0, 1), "catapult": (catapult, -12.5, 1), "dock": (dock, -14.0, 1),
     "squad_order": (squad_order, -19.0, 1), "target_mark": (target_mark, -19.0, 1), "denied": (denied, -18.0, 1),
@@ -815,6 +930,12 @@ SFX = {
     # UI
     "ui_move": (ui_move, -28.0, 1), "ui_click": (ui_click, -28.0, 1), "ui_back": (ui_back, -22.0, 1),
     "ui_confirm": (ui_confirm, -18.0, 1), "upgrade_pick": (upgrade_pick, -14.0, 1), "result_tally": (result_tally, -25.0, 1),
+    # bridge gunnery and markers (categories set below)
+    "san_fire": (san_fire, -12.5, 2), "san_burst": (san_burst, -13.0, 3), "sec_fire": (sec_fire, -14.5, 3),
+    "shell_change": (shell_change, -16.0, 1), "telegraph": (telegraph, -19.0, 1),
+    "hit_tick": (hit_tick, -27.0, 1), "hit_tick_kill": (hit_tick_kill, -20.3, 1),
+    "bay_ready": (bay_ready, -18.5, 1),
+    "salvo_fire": (salvo_fire, -11.0, 1),
 }
 
 # loops: name -> (recipe, target integrated loudness)
@@ -832,6 +953,10 @@ for _k in list(SFX)[36:]:
     CATEGORY[_k] = "ui"
 for _k in LOOPS:
     CATEGORY[_k] = "loop"
+for _k in ("san_fire", "san_burst", "sec_fire", "salvo_fire"):
+    CATEGORY[_k] = "world"
+for _k in ("shell_change", "telegraph", "bay_ready"):
+    CATEGORY[_k] = "cockpit"
 
 PEAK_CEIL_DB = -0.5
 MAX_LIMIT_DB = 8.0     # most transient gain reduction the level fitter may apply

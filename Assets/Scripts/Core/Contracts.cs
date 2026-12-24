@@ -19,13 +19,23 @@ namespace Star
         public static float Time;
         /// <summary>Set by the visual layer (hit-stop, slow motion). Boot multiplies dt by it.</summary>
         public static float TimeScale = 1f;
+        /// <summary>The settings screen is up: Esc closes it and not the pause menu behind it.</summary>
+        public static bool SettingsOpen;
+        /// <summary>Distance along a ray to a capital's real plating (set by the visual layer, which owns the meshes; null in headless runs).
+        /// Returns the distance, -1 = nothing within len, -2 = no geometry for this ship (use its hull spheres).</summary>
+        public static HullRayFn HullRay;
     }
+    public delegate float HullRayFn(Ship ship, Vector3 from, Vector3 dir, float len, out Vector3 normal);
 
     public enum Team { Blue = 0, Red = 1 }                 // Blue = the player's fleet (Japanese-style hulls), Red = the enemy (foreign-style hulls)
     public enum ShipClass { Fighter, Interceptor, Bomber, Frigate, Cruiser, Battleship, Dreadnought }
     public enum HpKind { MainGun, Turret, Hangar, Engine }
-    public enum ShotKind { Laser, Flak, MainBolt }         // small-craft guns, capital point defence, capital main battery
+    public enum ShotKind { Laser, Flak, MainBolt, Secondary, Sanshiki }   // small-craft guns, capital point defence, main battery, secondary battery, Type 3 anti-aircraft shell
+    public enum FleetOrder { Escort, Line, Charge, Free }  // how the player's escorts sail: ring round the flagship, line astern, close in, on their own
+    public enum SecMode { Auto, AntiAir, AntiShip }        // what the flagship's secondary battery is told to shoot at
     public enum MissileKind { Missile, Torpedo }           // anti-fighter homing missile, anti-capital torpedo
+    public enum SubKind { Bridge, Shield, Engine }         // weak points of an enemy capital
+    public enum HitKind { Shield, Hull, Kill }             // what the player's own shot just did (hit marker)
     public enum PlayerMode { Command, Launching, Fighter } // on the flagship's bridge, riding the catapult, flying
     public enum GameState { Title, Briefing, Playing, Choosing, Paused, Result }
     public enum MusicState { None, Title, Approach, Battle, Critical, Victory, Defeat }
@@ -58,10 +68,16 @@ namespace Star
         public float spawn01 = 1f;
         public Ship carrier;                 // small craft: the capital it launched from (may be dead/null)
         public int squadron;                 // small craft: squadron id (0 = none)
+        public bool air;                     // small craft of the standing air battle (does not count against the squadron limits)
         public Ship target;                  // what it is attacking right now (for HUD / tracers), may be null
         public Turret[] turrets;             // capitals: one per MainGun/Turret hardpoint of its layout, same order
         public float[] hangarGlow;           // capitals: one per Hangar hardpoint, 0..1 (1 right after a launch)
+        public Subsystem[] subs;             // enemy capitals: weak points a fighter can wreck (null = none)
+        public bool powder;                  // main guns are loaded with powder shells (Type 3): no energy gathers at the muzzles
         public object view;                  // cache slot for the visual layer; logic leaves it alone
+
+        /// <summary>Small craft: the up direction a camera behind it levels on — part of the bank, none of a barrel roll. Zero = not set.</summary>
+        public Vector3 rideUp;
 
         public Vector3 Forward => rot * Vector3.forward;
         public Vector3 Up => rot * Vector3.up;
@@ -83,6 +99,18 @@ namespace Star
         public float cooldown;               // logic's own timer
     }
 
+    /// <summary>A weak point on a capital: shoot it out from a fighter to cripple the ship.</summary>
+    public sealed class Subsystem
+    {
+        public SubKind kind;
+        public Vector3 localPos, localUp = Vector3.up;   // ship space
+        public float radius;                 // hit sphere (m)
+        public float hp, maxHp;
+        public bool alive = true;
+        public float lastHitTime = -99f, deadTime = -99f;   // G.Time
+        public static string Name(SubKind k) { return k == SubKind.Bridge ? "艦橋" : k == SubKind.Shield ? "シールド発生装置" : "機関部"; }
+    }
+
     public struct Shot
     {
         public Vector3 pos, vel;
@@ -99,6 +127,8 @@ namespace Star
         public Team team;
         public MissileKind kind;
         public Ship target, owner;
+        public int sub = -1;                 // torpedoes: weak point of the target it steers for (-1 = the hull)
+        public float speed, turnDeg;         // 0 = the kind's standard value from Tables
         public float life, damage;
         public bool alive = true;            // set false before removal
         public object view;
@@ -128,16 +158,27 @@ namespace Star
         public Vector3 aimPoint;
         public float camZoom01 = 0.5f;                          // Command mode: 0 close … 1 far
         public float launch01;                                  // Launching mode: 0..1 along the catapult
+        /// <summary>The launch hall inside the flagship while the player's fighter rides its catapult: its mouth, looking outward (LaunchBay.cs draws it).</summary>
+        public bool hallOn; public Vector3 hallPos; public Quaternion hallRot = Quaternion.identity;
+        /// <summary>The player's fighter is coming home through the hall (mode Launching, played backwards); land01: how far along.</summary>
+        public bool landing; public float land01;
+        public float hallZ, hallHold;                           // the fighter's place on the rails (m from the mouth, negative = inside); 0..1 the count before the catapult fires
+        public bool firstPerson;                                // fighter seen from the cockpit instead of from behind
+        public bool scope; public float scopeFov = 13f;         // Command mode: looking through the gun director (telescopic sight)
+        public bool onBridge = true;                            // Command mode: seen from the captain's place inside the bridge (false = from outside)
+        /// <summary>Where the small craft are meant to fight (around the player while flying); off = craft follow their own orders.</summary>
+        public bool airZoneOn; public Vector3 airZone;
+        public float hullNear = 999f;                           // player's fighter: metres to the nearest capital plating (for rumble)
         public float arenaRadius = 7000f;
         public int mission, seed;                               // the backdrop (planet, nebula colours) is derived from these
         public readonly FleetMods[] mods = { new FleetMods(), new FleetMods() };
 
         public void Clear()
         {
-            for (int i = 0; i < ships.Count; i++) ships[i].alive = false;
+            for (int i = 0; i < ships.Count; i++) { ships[i].alive = false; ships[i].docked = true; }      // put away, not destroyed: nothing blows up
             for (int i = 0; i < missiles.Count; i++) missiles[i].alive = false;
             ships.Clear(); missiles.Clear(); shotCount = 0; player = null; flagship = null; enemyFlagship = null;
-            mode = PlayerMode.Command; launch01 = 0f;
+            mode = PlayerMode.Command; launch01 = 0f; hallOn = false; hallHold = 0f; landing = false; land01 = 0f; scope = false; airZoneOn = false; hullNear = 999f;
         }
     }
 
@@ -152,6 +193,12 @@ namespace Star
         void MissileImpact(Vector3 pos, MissileKind kind, bool shield, Ship victim);
         /// <summary>Generic blast with no ship attached (missile shot down, turret destroyed…). size ≈ radius in metres.</summary>
         void Explosion(Vector3 pos, float size, Team team);
+        /// <summary>A Type 3 shell opening: a cone of burning pellets thrown forward along dir. reach = length of the lethal cone.</summary>
+        void SanshikiBurst(Vector3 pos, Vector3 dir, float reach, Team team);
+        /// <summary>A flak shell bursting in empty space beside the player's fighter.</summary>
+        void FlakBurst(Vector3 pos, Team team);
+        /// <summary>A small craft dropping out of its jump at pos, flying along dir.</summary>
+        void CraftJump(Vector3 pos, Vector3 dir, Team team);
         void Shake(float amount);                         // 0..1 trauma
         void HitStop(float seconds);
         void SlowMo(float scale, float seconds);
@@ -164,7 +211,7 @@ namespace Star
         bool Blocking { get; }
         void ShowTitle(TitleView view, Action<int> onStart, Action<Settings> onSettings);    // onStart(mission index)
         void HideTitle();
-        void ShowBriefing(BriefingView view, Action onLaunch);
+        void ShowBriefing(BriefingView view, Action onLaunch, Action onBack);
         void SetHudVisible(bool visible);
         void UpdateHud(HudState s);                       // every frame while playing
         void ShowUpgradeChoice(string title, List<UpgradeCard> cards, Action<int> onPick);
@@ -172,10 +219,13 @@ namespace Star
         void ShowPause(PauseView view, Action onResume, Action onAbandon, Action<Settings> onSettings);
         void HidePause();
         void ShowResult(ResultView view, Action onClose);
-        void Banner(string title, string subtitle, float seconds = 2.6f);
+        void Banner(string title, string subtitle, float seconds = 2.6f, bool alarm = false);        // alarm: news in the middle of a fight, above the sight
         void Toast(string text);
         void Hint(string textOrNull);                     // persistent key hint line; null hides
         void Radio(string speaker, string line, Team team);   // comm chatter subtitle, a few seconds
+        void HitMark(HitKind kind);                       // the player's shot landed: marker on the reticle
+        /// <summary>Big confirmation under the reticle: a kill or a wrecked weak point. major = capital / weak point.</summary>
+        void KillNote(string text, int score, bool major);
         /// <summary>Fade to black; onCovered fires when hidden (swap scenes there), onDone after fading back in.</summary>
         void Fade(Action onCovered, Action onDone);
     }
@@ -208,6 +258,9 @@ namespace Star
     {
         /// <summary>Apply damage: shields, hull, turret damage near hitPos, death, scoring, radio chatter. Returns true if the ship died from it.</summary>
         bool Damage(Ship victim, float amount, Vector3 hitPos, bool torpedo, Ship attacker);
+        /// <summary>A weapon struck a capital at hitPos travelling along dir: damages the weak point it was heading into, if any.
+        /// sub ≥ 0 names the weak point aimed at (torpedoes). Call before Damage.</summary>
+        void StrikeSub(Ship victim, Vector3 hitPos, Vector3 dir, float amount, int sub, bool torpedo, Ship attacker);
         /// <summary>The ship this team's fleet is told to focus (the player's designation for Blue). May be null.</summary>
         Ship Focus(Team team);
         /// <summary>Called by small-craft logic when an AI craft has flown back into its carrier (it already set alive=false, docked=true
@@ -220,6 +273,11 @@ namespace Star
     {
         /// <summary>Create a small craft. carrier != null → it starts inside that hangar and flies out (spawn01 0→1). isPlayer → flown with G.Input / G.W.aimDir.</summary>
         Ship Spawn(Team team, ShipClass cls, Vector3 pos, Quaternion rot, Ship carrier, int squadron, bool isPlayer);
+        /// <summary>A craft of the standing air battle: it only fights other craft, inside G.W.airZone while that is on.
+        /// carrier = null → it jumps in at pos (spawn01 0→1).</summary>
+        Ship SpawnAir(Team team, ShipClass cls, Vector3 pos, Quaternion rot, Ship carrier, int squadron);
+        /// <summary>The player's fighter is taken over in front of the nearest hall of its carrier and brought in (G.W.landing, land01). false: she has no hall.</summary>
+        bool Land(Ship craft, Ship carrier);
         void Tick(float dt);
         void Clear();
         /// <summary>The player's fighter (valid while G.W.mode is Launching/Fighter). Same object every call.</summary>
@@ -240,6 +298,10 @@ namespace Star
         public float boost01 = 1f, lock01;                  // lock01: 0..1 lock-on progress on lockTarget
         public int missiles, missilesMax, torpedoes, torpedoesMax;
         public Ship lockTarget;                             // may be null
+        public int lockSub = -1;                            // weak point of a capital lockTarget (-1 = the hull)
+        public float missileReload01, torpedoReload01;      // progress of the next round being loaded (1 = full rack)
+        public bool braking, tailing;                       // air-brake turn; speed matched to the craft ahead
+        public Ship chaser;                                 // enemy craft on the player's tail (may be null)
         public bool missileWarning;                         // an enemy missile is homing on the player
         public float gunHeat01;                             // 0..1 (1 = overheated)
     }
@@ -251,7 +313,8 @@ namespace Star
         void Tick();
     }
 
-    public interface ISave { Settings Settings { get; } void SaveNow(); }
+    /// <summary>SaveSoon: written at the next pause, result or quit (no file access in the middle of a fight).</summary>
+    public interface ISave { Settings Settings { get; } void SaveNow(); void SaveSoon(); }
 
     // ───────────────────────────── data ─────────────────────────────
     public struct InputState
@@ -261,13 +324,21 @@ namespace Star
         public float strafe;         // A/D: -1..1 (fighter: roll; command: turn the flagship)
         public bool fire;            // LMB held
         public bool altFire;         // RMB pressed this frame (fighter: missile/torpedo; command: mark focus target)
+        public bool altHeld;         // RMB held (command: look through the gun director)
+        public bool viewToggle;      // V pressed: cockpit / chase view; bridge / outside view
+        public bool shellToggle;     // Q pressed (command): energy bolts / Type 3 shells
+        public bool orderHeld;       // E held (command): order wheel; the look input then moves its pointer
         public bool boost;           // Shift held (fighter)
         public bool dodge;           // Space pressed (fighter: barrel roll; command: full salvo)
         public bool switchMode;      // F pressed: launch in a fighter / dock
         public bool targetNext;      // R pressed: cycle target
         public int launchSquad;      // 1,2,3 pressed this frame (command: launch fighter / interceptor / bomber squadron), else 0
         public float zoom;           // scroll this frame (command camera)
+        public bool zoomStep;        // gamepad (command): next distance of the outside view
         public bool pause;           // Esc pressed
+        public bool aimToggle;       // T pressed (command): the gunnery officer lays the main guns / the captain does
+        public int digit;            // 1..8 pressed (order wheel)
+        public bool fightToggle;     // G pressed (command): the ship fights on her own / waits for orders
     }
 
     [Serializable]
@@ -277,8 +348,15 @@ namespace Star
         public int quality = 2;              // 0 low, 1 medium, 2 high
         public bool screenShake = true;
         public bool invertY = false;
+        public bool firstPerson = false;     // fighter view: cockpit (true) or from behind
+        public bool bridgeView = true;       // command view: inside the bridge (true) or from outside
         public float sensitivity = 1f;       // 0.4 .. 2
         public bool fullscreen = true;
+        public int frameCap = 60;            // frames per second at most (0 = the display's own rate)
+        public int sightSize;                // 0 standard, 1 large, 2 very large
+        public int sightColor;               // 0 green, 1 white, 2 yellow, 3 light blue, 4 pink
+        public bool manualAim;               // main guns: laid with the captain's own sight (true) or by the gunnery officer
+        public int rev;                      // which version of the game wrote this (Save.cs)
     }
 
     /// <summary>pos/up/fwd in ship space. MainGun/Turret: up = turret axis, fwd = rest direction of the barrels (centre of the firing arc),
@@ -308,9 +386,26 @@ namespace Star
         public float speed, throttle01;
         // fighter
         public float boost01, lock01, gunHeat01; public int missiles, missilesMax, torpedoes, torpedoesMax; public Ship lockTarget; public bool missileWarning;
+        public int lockSub = -1; public float missileReload01, torpedoReload01; public bool braking, tailing;
+        public Ship chaser;                                 // an enemy craft on the player's tail (may be null)
         public bool canDock;                                // close enough to the flagship: F docks
+        public bool dockCue;                                // … and coming home, not just launched: say so at the sight
         // command
         public float mainGun01, salvo01;                    // 1 = ready
+        public int guns;                                    // main turrets of the flagship, and the state of each:
+        public readonly byte[] gunState = new byte[16];     // 0 wrecked, 1 cannot bear, 2 training round, 3 loading, 4 ready
+        public readonly float[] gunLoad = new float[16];    // 0..1
+        public float gunWait;                               // seconds until the next turret that bears can fire
+        public bool onTarget; public float aimDist;         // the reticle is on an enemy capital; range to it
+        public bool autoLay, autoFight;                     // the gunnery officer lays the guns (target = the ship they are on); the ship fights without waiting for orders
+        public bool fireOrder, ownHelm; public int orders;  // an order to fire is being carried out; the captain steers himself; orders to fire so far
+        public Ship looked;                                 // autoLay: another enemy ship the captain is looking at (may be null)
+        public bool scope;                                  // looking through the gun director
+        public int shell; public float shellChange01 = 1f;  // 0 energy bolts, 1 Type 3 shells; progress of changing over (1 = done)
+        public float fuse;                                  // range the Type 3 shells are set to burst at (m)
+        public FleetOrder fleetOrder; public SecMode secMode; public int secGuns, secFiring;
+        public bool orderOpen; public int orderSel = -1; public Vector2 orderVec;   // order wheel
+        public int telegraph;                               // engine telegraph step, see Tables.Telegraph
         public readonly SquadSlot[] squads = { new SquadSlot(), new SquadSlot(), new SquadSlot() };
         public bool canLaunch; public float relaunchIn;     // F launches the player's fighter (or seconds until it can)
         public Ship focus;                                  // Blue fleet's focus target (may be null)
@@ -319,13 +414,15 @@ namespace Star
         public bool hasLead; public Vector3 leadPoint;      // where to shoot to hit `target`
         public Vector3 noseDir;                             // fighter: where the guns point (world)
         // battle
-        public int blueCapitals, redCapitals, blueCraft, redCraft;
+        public int blueCapitals, redCapitals, blueCraft, redCraft, blueLost, redLost;
+        public string goal = "";                            // what wins this battle, and how far it has come
+        public string deny = ""; public float denyAt = -99f;   // an order that could not be carried out, and when (G.Time)
         public bool enemyFlagVisible; public string enemyFlagName; public float enemyFlagHull01, enemyFlagShield01;
         public int score, mission; public string missionName; public float time;
         public bool outOfBounds;
     }
 
-    public class TitleView { public int unlocked; public int[] best; public string[] missionNames; public Settings settings; }
+    public class TitleView { public int unlocked; public int[] best; public string[] missionNames, places; public Settings settings; }
     public class BriefingView { public int index; public string name, place; public string[] lines; public string blueFleet, redFleet; }
     public class UpgradeCard { public string id, name, desc, glyph; public bool fleet; }      // fleet = flagship/fleet upgrade, else small craft
     public class PauseView { public string missionName; public float time; public int score; public Settings settings; }
@@ -347,6 +444,12 @@ namespace Star
         public const float LaserSpeed = 720f, LaserLife = 1.3f, LaserDamage = 8f;
         public const float FlakSpeed = 520f, FlakLife = 1.5f, FlakDamage = 5f;
         public const float MainSpeed = 620f, MainLife = 8f, MainDamage = 420f;
+        public const float SecSpeed = 700f, SecRange = 2700f, SecDamage = 15f, SecBurst = 24f, SecBurstDamage = 24f;      // secondary battery (per shell)
+        public const float SanSpeed = 640f, SanReach = 430f, SanDamage = 150f, SanFuse = 65f, SanMinFuse = 420f, SanMaxFuse = 5200f;   // Type 3 shell
+        public static readonly string[] Telegraph = { "後進", "停止", "微速", "半速", "原速", "強速", "最大戦速" };
+        /// <summary>Order wheel, clockwise from the top.</summary>
+        public static readonly string[] OrderNames = { "目標を集中攻撃", "全艦 突撃", "副砲 対艦射撃", "副砲 対空射撃", "全艦 自由戦闘", "単縦陣", "輪形陣 本艦を護衛", "副砲 自動" };
+        public static readonly string[] OrderGlyphs = { "撃", "突", "艦", "空", "散", "縦", "輪", "自" };
         public const float MissileSpeed = 250f, MissileTurnDeg = 130f, MissileLife = 7f, MissileDamage = 45f;
         public const float TorpedoSpeed = 135f, TorpedoTurnDeg = 22f, TorpedoLife = 16f, TorpedoDamage = 650f;
         public const float DockRange = 420f;
@@ -395,8 +498,11 @@ namespace Star
         // logic — played by game logic with Sfx (2D)
         public const string PlayerHit = "player_hit", PlayerShieldHit = "player_shield_hit", ShieldDown = "shield_down", Alarm = "alarm";
         public const string LockTick = "lock_tick", LockOn = "lock_on", MissileWarning = "missile_warning", Boost = "boost", Dodge = "dodge";
-        public const string Catapult = "catapult", Dock = "dock", SquadOrder = "squad_order", TargetMark = "target_mark", Denied = "denied", SalvoReady = "salvo_ready";
+        public const string BayReady = "bay_ready", Catapult = "catapult", Dock = "dock", SquadOrder = "squad_order", TargetMark = "target_mark", Denied = "denied", SalvoReady = "salvo_ready";
         public const string RadioIn = "radio_in", Banner = "banner", KillConfirm = "kill_confirm";
+        public const string HitTick = "hit_tick", HitTickKill = "hit_tick_kill";      // hit marker (played by the UI layer)
+        public const string ShellChange = "shell_change", Telegraph = "telegraph";    // bridge: ammunition changed, order acknowledged
+        public const string SanFire = "san_fire", SanBurst = "san_burst", SecFire = "sec_fire", SalvoFire = "salvo_fire";   // world: Type 3 shell, secondary battery
         // UI — played by the UI layer
         public const string UiMove = "ui_move", UiClick = "ui_click", UiBack = "ui_back", UiConfirm = "ui_confirm", UpgradePick = "upgrade_pick", Result = "result_tally";
     }

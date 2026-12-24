@@ -19,6 +19,12 @@ Shader "Star/Planet"
         _RingOut ("Ring outer radius (world)", Float) = 1
         _HaloK ("Halo shell thickness (radii)", Float) = 0.1
         [Enum(Off,0,On,1)] _ZW ("ZWrite", Float) = 0
+        [NoScaleOffset] _Map ("Surface map (equirectangular)", 2D) = "gray" {}
+        [NoScaleOffset] _RingMap ("Ring strip (inner to outer)", 2D) = "white" {}
+        _MapW ("Map width in texels (0 = procedural)", Float) = 0
+        _MapLon ("Map longitude offset (rad)", Float) = 0
+        _MapGain ("Map contrast, saturation, brightness", Vector) = (1, 1, 1, 0)
+        _HasRingMap ("Ring map", Float) = 0
     }
     SubShader
     {
@@ -37,15 +43,41 @@ Shader "Star/Planet"
                 half4 _ColA, _ColB, _ColC, _Atmo;
                 float4 _Center;
                 float _Mode, _Type, _Bands, _Seed, _Radius, _RingIn, _ZW, _RingOut, _HaloK;
-                float4 _SpotDir, _RingN;
+                float4 _SpotDir, _RingN, _MapGain;
+                float _MapW, _MapLon, _HasRingMap;
             CBUFFER_END
+            TEXTURE2D(_Map); SAMPLER(sampler_Map);
+            TEXTURE2D(_RingMap); SAMPLER(sampler_RingMap);
+
+            // real surface maps: p = unit position on the globe, north = +y, east to the right as seen from outside
+            half3 MapAt(float3 p, float lod)
+            {
+                float lon = atan2(p.x, p.z) + _MapLon;
+                float2 uv = float2(0.5 - lon * 0.15915494, asin(clamp(p.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+                half3 c = SAMPLE_TEXTURE2D_LOD(_Map, sampler_Map, uv, lod).rgb;
+                half l = dot(c, half3(0.3, 0.55, 0.15));
+                c = max(0.0, lerp(half3(l, l, l), c, _MapGain.y));
+                return max(0.0, (c - 0.35) * _MapGain.x + 0.35) * _MapGain.z;
+            }
 
             // ring opacity across its width (t: 0 inner edge … 1 outer edge)
+            half4 RingTex(float t) { return SAMPLE_TEXTURE2D_LOD(_RingMap, sampler_RingMap, float2(lerp(0.072, 0.944, t), 0.5), max(0.0, log2(max(fwidth(t), 1e-6) * 3570.0))); }
             float RingBands(float t, out float bands)
             {
-                bands = fnoise(float2(t * 38.0 + _Seed, 0.5)) * 0.5 + fnoise(float2(t * 130.0 + _Seed, 1.5)) * 0.32 + fnoise(float2(t * 410.0 + _Seed, 2.5)) * 0.18;
-                float gaps = smoothstep(0.03, 0.06, abs(t - 0.62)) * smoothstep(0.004, 0.012, abs(t - 0.33)) * smoothstep(0.0, 0.05, t) * smoothstep(0.0, 0.05, 1.0 - t);
-                return saturate(0.22 + bands * 0.95) * gaps;
+                float cover = 0.0;
+                if (_HasRingMap > 0.5)
+                {
+                    half4 m = SAMPLE_TEXTURE2D_LOD(_RingMap, sampler_RingMap, float2(lerp(0.072, 0.944, t), 0.5), 3.0);
+                    bands = dot(m.rgb, half3(0.3, 0.55, 0.15));
+                    cover = saturate(m.a * 1.25);
+                }
+                else
+                {
+                    bands = fnoise(float2(t * 38.0 + _Seed, 0.5)) * 0.5 + fnoise(float2(t * 130.0 + _Seed, 1.5)) * 0.32 + fnoise(float2(t * 410.0 + _Seed, 2.5)) * 0.18;
+                    float gaps = smoothstep(0.03, 0.06, abs(t - 0.62)) * smoothstep(0.004, 0.012, abs(t - 0.33)) * smoothstep(0.0, 0.05, t) * smoothstep(0.0, 0.05, 1.0 - t);
+                    cover = saturate(0.22 + bands * 0.95) * gaps;
+                }
+                return cover;
             }
 
             // surface height used for relief shading: 0 gas cloud tops, 1 rock, 2 clouds over land
@@ -88,12 +120,37 @@ Shader "Star/Planet"
                 if (mode == 0)
                 {
                     if (!front) discard;
-                    float3 p = normalize(i.positionOS);
+                    // where the line of sight meets the true sphere (the mesh, a little larger, only says where to look): no facets, a clean limb
+                    float3 rd = -normalize(_WorldSpaceCameraPos - i.positionWS), ro = _WorldSpaceCameraPos - _Center.xyz;
+                    float along = -dot(ro, rd);
+                    float3 perp = ro + rd * along;
+                    float pd = length(perp), pxw = max(along * max(length(ddx(rd)), length(ddy(rd))), 1e-3);
+                    float limb = saturate((_Radius - pd) / pxw + 0.5);
+                    clip(limb - 0.004);
+                    float3 rel = pd < _Radius ? perp - rd * sqrt(_Radius * _Radius - pd * pd) : perp;       // from the planet's middle
+                    N = normalize(rel); V = -rd;
+                    float3 p = normalize(mul((float3x3)unity_WorldToObject, (float3)N));
                     int type = (int)(_Type + 0.5);
                     half3 alb;
                     half spec = 0;
                     half lights = 0;
-                    if (type == 0)
+                    bool mapped = _MapW > 0.5;
+                    // footprint of the pixel on the globe picks the mip (no seam at the date line)
+                    float lodRaw = log2(max(sqrt(length(ddx(p)) * length(ddy(p))), 1e-7) * _MapW * 0.15915494);
+                    float lod = max(0.0, lodRaw);
+                    if (mapped)
+                    {
+                        alb = MapAt(p, lod);
+                        // closer than the map can resolve: carry its texture on with noise that follows it
+                        float near = saturate(1.0 - lodRaw * 0.6);
+                        if (near > 0.01)
+                        {
+                            float3 dp = type == 0 ? p * float3(46.0, 150.0, 46.0) : p * 120.0;
+                            float dn = ffbm3(dp + alb.r * 9.0 + _Seed) - 0.47;
+                            alb *= 1.0 + dn * near * (type == 0 ? 0.22 : 0.55);
+                        }
+                    }
+                    else if (type == 0)
                     {
                         float turb = ffbm3(p * float3(2.0, 7.0, 2.0) + _Seed);
                         float b = p.y * _Bands + (turb - 0.5) * 2.2 + ffbm3(p * 9.0 + _Seed) * 0.5;
@@ -148,29 +205,29 @@ Shader "Star/Planet"
                     if (ltl > 1e-3)
                     {
                         float eps = type == 1 ? 0.012 : 0.02;
-                        float h0 = Height(p, type), h1 = Height(normalize(p + Lt / ltl * eps), type);
-                        float slopeK = type == 1 ? 3.4 : type == 0 ? 1.5 : 2.2;
+                        float h0, h1, slopeK = type == 1 ? 3.4 : type == 0 ? 1.5 : 2.2;
+                        if (mapped)
+                        {
+                            // pale ground lies high, dark ground low: rough, but it makes the terminator bite
+                            eps = max(0.004, exp2(lod) * 6.2832 / _MapW * 1.5);
+                            float3 p1 = normalize(p + Lt / ltl * eps);
+                            h0 = dot(MapAt(p, lod), half3(0.4, 0.4, 0.2)); h1 = dot(MapAt(p1, lod), half3(0.4, 0.4, 0.2));
+                            if (type == 1) { h0 += ffbm3(p * 60.0 + _Seed) * 0.10; h1 += ffbm3(p1 * 60.0 + _Seed) * 0.10; }
+                            slopeK = type == 1 ? 2.6 : 0.55;
+                        }
+                        else { h0 = Height(p, type); h1 = Height(normalize(p + Lt / ltl * eps), type); }
                         // low sun exaggerates every bump: strongest near the terminator
                         relief = saturate(1.0 + (h0 - h1) * slopeK * (0.35 + 1.5 * (1.0 - saturate(ndl))) * ltl);
                     }
                     // the planet's shadow side of the ring falls across the cloud tops
                     half ringSh = 1.0;
-                    if (_RingN.w > 0.5)
                     {
                         float dn = dot(L, _RingN.xyz);
-                        if (abs(dn) > 1e-4)
-                        {
-                            float tt = dot(_Center.xyz - i.positionWS, _RingN.xyz) / dn;
-                            if (tt > 0.0)
-                            {
-                                float rr = length(i.positionWS + L * tt - _Center.xyz) / _RingOut;
-                                if (rr < 1.0 && rr > _RingIn)
-                                {
-                                    float rb;
-                                    ringSh = 1.0 - RingBands((rr - _RingIn) / (1.0 - _RingIn), rb) * 0.82;
-                                }
-                            }
-                        }
+                        dn = abs(dn) < 1e-4 ? 1e-4 : dn;
+                        float tt = -dot(N, _RingN.xyz) * _Radius / dn;
+                        float rr = length(N * _Radius + L * tt) / _RingOut, fr_ = max(fwidth(rr), 1e-4) * 1.2, rb;
+                        float edges = smoothstep(_RingIn - fr_, _RingIn + fr_, rr) * (1.0 - smoothstep(1.0 - fr_, 1.0 + fr_, rr)) * step(0.0, tt) * step(0.5, _RingN.w);
+                        ringSh = 1.0 - RingBands(saturate((rr - _RingIn) / (1.0 - _RingIn)), rb) * 0.82 * edges;
                     }
                     // sunlight reddens where it crosses the air at a low angle
                     half3 sunTint = lerp(half3(1, 1, 1), half3(1.0, 0.50, 0.24), air * (1.0 - smoothstep(-0.05, 0.42, ndl)) * 0.85);
@@ -186,7 +243,7 @@ Shader "Star/Planet"
                     col = lerp(col, airCol * day * 0.30, hazeK * 0.55);
                     col += _Atmo.rgb * sunTint * fr * smoothstep(-0.35, 0.35, ndl) * 0.75;
                     col += alb * _StarAmbSky.rgb * 0.25 * (0.6 + 0.4 * relief);
-                    return half4(col, 1);
+                    return half4(clamp(col, 0.0, 60.0) * limb, limb);
                 }
                 if (mode == 1)
                 {
@@ -216,6 +273,15 @@ Shader "Star/Planet"
                     float bands;
                     float a = RingBands(t, bands);
                     half3 c = lerp(_ColB.rgb, _ColC.rgb, bands);
+                    if (_HasRingMap > 0.5)
+                    {
+                        // the photographed strip, with grain finer than it holds
+                        half4 m = RingTex(t);
+                        float fw = fwidth(t);                                       // finer than a pixel: leave it out, or it glitters
+                        float fine = lerp(0.5, fnoise(float2(t * 900.0, 0.5)), saturate(1.3 - fw * 900.0 * 1.6)) * 0.6 + lerp(0.5, fnoise(float2(t * 2300.0, 2.5)), saturate(1.3 - fw * 2300.0 * 1.6)) * 0.4;
+                        a = saturate(m.a * (0.98 + 0.36 * (fine - 0.5)) * 1.12);
+                        c = m.rgb * half3(3.0, 2.6, 2.1);
+                    }
                     // shadow of the planet on the ring
                     float3 toC = _Center.xyz - i.positionWS;
                     float tt = dot(toC, L);

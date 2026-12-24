@@ -20,3 +20,6 @@ __pycache__/
 Tools/check/**/bin/
 Tools/check/**/obj/
 Tools/check/out/
+
+# work pictures of the models
+/Tools/blender/_preview/

@@ -21,6 +21,9 @@ namespace StarSim
 
     sealed class SimFx : IFx
     {
+        public void FlakBurst(Vector3 pos, Team team) { }
+        public void CraftJump(Vector3 pos, Vector3 dir, Team team) { }
+        public void SanshikiBurst(Vector3 pos, Vector3 dir, float reach, Team team) { }
         public int muzzle, launch, impact, mimpact, explosion, shake, impactShield;
         static void Chk(Vector3 p, string what) { if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) || Math.Abs(p.x) > 1e6f) Issues.Add("fx-nan", what); }
         public readonly int[] lasers = new int[2], laserHits = new int[2];
@@ -65,6 +68,7 @@ namespace StarSim
 
     sealed class SimBattle : IBattle
     {
+        public void StrikeSub(Ship victim, Vector3 hitPos, Vector3 dir, float amount, int sub, bool torpedo, Ship attacker) { }
         public readonly Dictionary<Ship, float> firstHit = new Dictionary<Ship, float>();
         public readonly List<float> ttk = new List<float>();        // laser kills of small craft by small craft: first hit → death
         public readonly Dictionary<string, int> kills = new Dictionary<string, int>();

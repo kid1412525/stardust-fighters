@@ -15,7 +15,7 @@ RSP="$OUT/sim.rsp"
 {
   echo "-nologo -target:exe -optimize+ -nostdlib -langversion:9.0 -nowarn:CS0649,CS0414,CS0169,CS0067,CS8321 -out:\"$OUT/sim.dll\""
   for d in "$REF"/*.dll; do echo "-r:\"$d\""; done
-  for f in Tools/check/sim_craft/UnityShim.cs Tools/check/sim_craft/Sim.cs Assets/Scripts/Core/Contracts.cs Assets/Scripts/Core/Layouts.cs \
+  for f in Tools/check/sim_craft/UnityShim.cs Tools/check/sim_craft/Sim.cs Assets/Scripts/Core/Contracts.cs Assets/Scripts/Core/Layouts.cs Assets/Scripts/Core/WeakPoints.cs \
            Assets/Scripts/Logic/SmallCraft.cs Assets/Scripts/Logic/Shots.cs; do
     echo "\"$f\""
   done

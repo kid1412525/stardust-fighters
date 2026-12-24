@@ -87,6 +87,10 @@ namespace Star
             Add(Snd.Flyby,         W(0.75f,   25f,   420f, 3, 0.15f, 1.1f, 1.5f, false, 0.06f, 0.1f));
             Add(Snd.WarpIn,        W(0.90f,  400f,  6000f, 3, 0.20f, 0.8f, 3f, false, 0.03f, 0.05f));
             Add(Snd.HangarLaunch,  W(0.60f,   60f,  1200f, 3, 0.12f));
+            Add(Snd.SalvoFire,     W(1.00f,  500f,  5200f, 1, 0.50f, 0.85f, 8f, true, 0.02f, 0.03f));
+            Add(Snd.SanFire,       W(1.00f,  250f,  4200f, 5, 0.06f, 0.85f, 3f, true, 0.02f, 0.06f));
+            Add(Snd.SanBurst,      W(0.95f,  260f,  3600f, 5, 0.05f, 0.85f, 2.5f, true, 0.05f, 0.08f));
+            Add(Snd.SecFire,       W(0.80f,  120f,  2200f, 6, 0.04f, 0.9f, 1.8f, true, 0.04f, 0.08f));
             // cockpit / logic (2D)                 vol  max   gap
             Add(Snd.PlayerHit,       D2(0.90f, 2, 0.08f, 0.04f, 0.08f));
             Add(Snd.PlayerShieldHit, D2(0.90f, 2, 0.08f, 0.04f, 0.08f));
@@ -98,6 +102,7 @@ namespace Star
             Add(Snd.Boost,           D2(0.80f, 1, 0.25f, 0.03f));
             Add(Snd.Dodge,           D2(0.80f, 1, 0.20f, 0.04f));
             Add(Snd.Catapult,        D2(1.00f, 1, 0.50f));
+            Add(Snd.BayReady,        D2(1.00f, 1, 0.50f));
             Add(Snd.Dock,            D2(1.00f, 1, 0.50f));
             Add(Snd.SquadOrder,      D2(0.80f, 2, 0.15f));
             Add(Snd.TargetMark,      D2(0.80f, 2, 0.10f));
@@ -106,6 +111,10 @@ namespace Star
             Add(Snd.RadioIn,         D2(0.70f, 2, 0.15f, 0.02f));
             Add(Snd.Banner,          D2(0.90f, 1, 0.50f));
             Add(Snd.KillConfirm,     D2(0.85f, 2, 0.08f));
+            Add(Snd.HitTick,         D2(0.70f, 3, 0.035f, 0.03f));
+            Add(Snd.HitTickKill,     D2(0.90f, 2, 0.08f));
+            Add(Snd.ShellChange,     D2(0.95f, 1, 0.20f));
+            Add(Snd.Telegraph,       D2(0.80f, 2, 0.12f));
             // UI
             Add(Snd.UiMove,          D2(0.60f, 2, 0.03f, 0.02f));
             Add(Snd.UiClick,         D2(0.70f, 2, 0.04f));
@@ -131,7 +140,7 @@ namespace Star
             public AudioSource src;
             public AudioLowPassFilter lpf;
             public Slot slot;
-            public bool busy, releasing, world, lpfOn;
+            public bool busy, releasing, world, lpfOn, own;      // own: the player's own main guns – never turned down, and the rest makes room for them
             public Vector3 pos;
             public float baseVol, gain, pan, cutoff = OpenHz, applied;
             public float start, end, delay, rel;
@@ -168,9 +177,9 @@ namespace Star
             Snd.LaserBlue, Snd.LaserRed, Snd.Flak, Snd.MainFire, Snd.MainCharge, Snd.MissileLaunch, Snd.TorpedoLaunch,
             Snd.HitHull, Snd.HitShield, Snd.HitHeavy, Snd.ExplodeSmall, Snd.ExplodeMedium, Snd.ExplodeLarge, Snd.ExplodeHuge,
             Snd.Breakup, Snd.Flyby, Snd.WarpIn, Snd.HangarLaunch, Snd.PlayerHit, Snd.PlayerShieldHit, Snd.ShieldDown, Snd.Alarm,
-            Snd.LockTick, Snd.LockOn, Snd.MissileWarning, Snd.Boost, Snd.Dodge, Snd.Catapult, Snd.Dock, Snd.SquadOrder,
+            Snd.LockTick, Snd.LockOn, Snd.MissileWarning, Snd.Boost, Snd.Dodge, Snd.Catapult, Snd.BayReady, Snd.Dock, Snd.SquadOrder,
             Snd.TargetMark, Snd.Denied, Snd.SalvoReady, Snd.RadioIn, Snd.Banner, Snd.KillConfirm, Snd.UiMove, Snd.UiClick,
-            Snd.UiBack, Snd.UiConfirm, Snd.UpgradePick, Snd.Result,
+            Snd.UiBack, Snd.UiConfirm, Snd.UpgradePick, Snd.Result, Snd.SalvoFire, Snd.SanFire, Snd.SecFire,
         };
 
         readonly GameObject root;
@@ -384,6 +393,9 @@ namespace Star
             v.busy = true;
             v.releasing = false;
             v.world = world;
+            v.own = world && IsOwnGun(s.name, pos);
+            if (v.own) push = Mathf.Min(push, s.name == Snd.SalvoFire ? 0.45f : 0.62f);
+            if (s.name == Snd.Alarm || s.name == Snd.MissileWarning) alarmT = clip.length;
             v.pos = pos;
             v.baseVol = baseVol;
             v.gain = gain;
@@ -396,9 +408,9 @@ namespace Star
             v.src.priority = world ? 160 : 64;      // if Unity runs out of real voices, world one-shots go virtual first
             v.src.pitch = p;
             v.src.panStereo = pan;
-            v.applied = Mathf.Min(1f, gain * (world ? WorldGain() : UiGain()));
+            v.applied = Mathf.Min(1f, gain * (v.own ? UiGain() : world ? WorldGain() : UiGain()));
             v.src.volume = v.applied;
-            ApplyCutoff(v.lpf, ref v.lpfOn, Mathf.Min(cutoff, muffleCut));
+            ApplyCutoff(v.lpf, ref v.lpfOn, Mathf.Min(cutoff, Mathf.Min(muffleCut, world ? RoomCut(v.own) : OpenHz)));
             if (delay > 0.01f) v.src.PlayDelayed(delay);
             else v.src.Play();
             s.active++;
@@ -547,7 +559,17 @@ namespace Star
         }
 
         float UiGain() { return master * sfxVol * sfxMul; }
-        float WorldGain() { return master * sfxVol * sfxMul * duck; }
+        float WorldGain() { return master * sfxVol * sfxMul * duck * push * alarmK * Mathf.Lerp(1f, 0.80f, roomK); }
+
+        float push = 1f, alarmT, alarmK = 1f, roomK;      // own guns push the battle aside for a moment; an alarm holds it down while it sounds; roomK: 1 behind the bridge's glass
+        static bool IsOwnGun(string name, Vector3 pos)
+        {
+            if (name != Snd.MainFire && name != Snd.SanFire && name != Snd.SalvoFire) return false;
+            Ship f = G.W.flagship;
+            return f != null && f.isPlayer && (pos - f.pos).sqrMagnitude < f.radius * f.radius * 1.3f;
+        }
+        /// <summary>What the bridge's panes let through: the battle outside is dull, the ship's own guns come in through her frames.</summary>
+        float RoomCut(bool own) { return roomK < 0.01f ? OpenHz : Mathf.Exp(Mathf.Lerp(LnOpen, Mathf.Log(own ? 5200f : 2600f), roomK)); }
 
         static void ApplyCutoff(AudioLowPassFilter f, ref bool on, float hz)
         {
@@ -741,6 +763,11 @@ namespace Star
             intensityS = M.Damp(intensityS, intensity, 1.5f, dt);
             duck = duckTarget < duck ? M.Damp(duck, duckTarget, 25f, dt) : M.Damp(duck, duckTarget, 2.5f, dt);
 
+            push = Mathf.MoveTowards(push, 1f, dt * (push < 0.95f ? 0.75f : 2f));
+            alarmT -= dt;
+            alarmK = Mathf.MoveTowards(alarmK, alarmT > 0f ? 0.5f : 1f, dt * (alarmT > 0f ? 5f : 1.2f));
+            roomK = Mathf.MoveTowards(roomK, cockpitActive && cockpitMode == PlayerMode.Command && Bridge.I != null && Bridge.I.On ? 1f : 0f, dt * 5f);
+
             // one-shots
             RefreshCam();
             float wg = WorldGain(), ug = UiGain();
@@ -769,13 +796,13 @@ namespace Star
                         v.cutoff = cut;
                     }
                     else v.gain = 0f;
-                    sum += v.gain;
-                    v.applied = Mathf.Min(1f, v.gain * wg);
+                    if (!v.own) sum += v.gain;
+                    v.applied = Mathf.Min(1f, v.gain * (v.own ? ug : wg));
                     v.src.panStereo = v.pan;
                 }
                 else v.applied = Mathf.Min(1f, v.gain * ug);
                 v.src.volume = v.applied;
-                ApplyCutoff(v.lpf, ref v.lpfOn, Mathf.Min(v.cutoff, muffleCut));
+                ApplyCutoff(v.lpf, ref v.lpfOn, Mathf.Min(v.cutoff, Mathf.Min(muffleCut, v.world ? RoomCut(v.own) : OpenHz)));
             }
             duckTarget = sum > DuckThreshold ? DuckThreshold / sum : 1f;
 
@@ -798,7 +825,7 @@ namespace Star
             cockpit.pitchTarget = Mathf.Lerp(0.85f, 1.3f, thr) + (boosting ? 0.12f : 0f);
             boostLoop.target = fighter && boosting ? LoopBoostVol : 0f;
             boostLoop.pitchTarget = Mathf.Lerp(0.95f, 1.1f, thr);
-            bridge.target = cockpitActive && cockpitMode == PlayerMode.Command ? LoopBridgeVol : 0f;
+            bridge.target = cockpitActive && cockpitMode == PlayerMode.Command ? LoopBridgeVol * roomK : 0f;
             float k = Mathf.Clamp01((intensityS - 0.25f) / 0.65f);
             bed.target = cockpitActive ? LoopBedVol * k * k * (3f - 2f * k) : 0f;
 
@@ -851,6 +878,7 @@ namespace Star
                 d.fade = Mathf.MoveTowards(d.fade, d.target, rate * dt);
                 if (d.fade <= 0f && d.target <= 0f) { StopDeck(d); continue; }
                 if (!d.src.loop && !d.src.isPlaying && dsp > d.startDsp + 0.25) { StopDeck(d); continue; }
+                if (d.src.loop && !d.src.isPlaying && dsp > d.startDsp + 0.25) d.src.Play();               // another output device: everything that played has stopped
             }
             ApplyMusicVolumes();
         }

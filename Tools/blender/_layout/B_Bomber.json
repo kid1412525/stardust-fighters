@@ -2,13 +2,13 @@
 "name": "B_Bomber",
 "team": "B",
 "cls": "Bomber",
-"length": 19.8,
+"length": 19.5,
 "radius": 0,
 "points": [
 {
 "kind": "Engine",
 "pos": [
--4.0,
+4.0,
 0.1,
 -3.4
 ],
@@ -30,7 +30,7 @@
 {
 "kind": "Engine",
 "pos": [
-4.0,
+-4.0,
 0.1,
 -3.4
 ],

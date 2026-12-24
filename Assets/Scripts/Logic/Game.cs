@@ -36,26 +36,32 @@ namespace Star
         readonly Rng rng = new Rng(Environment.TickCount);
 
         // hints / script
-        enum Tut { Off, Aim, Salvo, Squads, Mark, Launch, Fly, Dock, Done }
+        enum Tut { Off, Aim, Modes, Salvo, Shell, Squads, Mark, Orders, Launch, Fly, Shoot, Subs, Dock, Done }
         Tut tut = Tut.Off;
         float tutT, hintT;
         string hintText;
-        bool startHintShown, bomberHintShown, dockHintOn, contactSaid, critSaid;
+        bool startHintShown, bomberHintShown, contactSaid, critSaid; float modesT;
         int scriptIndex;
 
         // cached delegates (no per-call allocations)
         readonly Action<int> onStartCb, onPickCb;
         readonly Action<Settings> onSettingsCb;
-        readonly Action onLaunchCb, onResumeCb, onAbandonCb, onResultCloseCb, buildCb, toTitleCb, toNextCb, nopCb;
+        readonly Action onLaunchCb, onBackCb, onResumeCb, onAbandonCb, onResultCloseCb, buildCb, toTitleCb, toNextCb, toBriefCb, nopCb;
+        int startMission;
 
-        public const string HintAim = "マウスで照準　左クリック長押しで主砲射撃　（W/S 速力　A/D 旋回）";
+        public const string HintAim = "マウスで照準　右クリック長押しで望遠照準　左クリック長押しで主砲射撃　（W/S 速力　A/D 旋回）";
+        public const string HintLay = "主砲は砲術長が敵艦に合わせる — 左クリックで「撃て」　別の敵艦を見て撃てば目標が移る";
+        public const string HintModes = "T で照準を自分で合わせる　G で自動戦闘 — 砲撃も操艦も任せる　（W/S 速力　A/D 旋回）";
         public const string HintSalvo = "Space で一斉射撃 — 射界に入った全主砲を同時に撃ち込む";
+        public const string HintShell = "Q で三式弾に転換 — 敵機の群れの手前で開き、まとめて撃ち落とす　（もう一度 Q でエネルギー弾）";
+        public const string HintOrders = "E を押したままマウスで命令を選び、離して決定 — 艦隊の陣形、副砲の目標";
         public const string HintSquads = "1 戦闘機隊　2 迎撃機隊　3 雷撃機隊　を発艦させる";
-        public const string HintMark = "右クリックで目標指示 — 艦隊が集中攻撃する　（R で敵艦を順に指示）";
+        public const string HintMark = "右クリックを短く押す — 見ている敵艦に艦隊の攻撃を集中させる　（R で敵艦を順に切替）";
         public const string HintLaunch = "F で零式に搭乗して出撃";
-        public const string HintFly = "マウスで機首を向ける　左クリック 機銃　右クリック ミサイル／魚雷　Shift 加速　Space 回避";
+        public const string HintFly = "マウスで機首を向ける　左クリック 機銃　右クリック ミサイル／魚雷　Shift ブースト　S 急旋回　V 操縦席視点";
+        public const string HintShoot = "敵機の先に出る丸へ、十字（弾の出る先）を重ねて撃つ — 当たる向きになると色が変わる";
+        public const string HintSubs = "敵艦に近づくと弱点が見える — シールド発生装置を壊せば、艦隊の主砲が直撃する";
         public const string HintDock = "旗艦〈大和〉に近づいて F で着艦";
-        public const string HintDockShort = "F で着艦";
         public const string HintBombers = "敵雷撃機が接近中 — 2 で迎撃機隊を発艦";
 
         public Game()
@@ -64,12 +70,14 @@ namespace Star
             onPickCb = OnPick;
             onSettingsCb = OnSettings;
             onLaunchCb = OnLaunch;
+            onBackCb = OnBack;
             onResumeCb = Resume;
             onAbandonCb = Abandon;
             onResultCloseCb = OnResultClose;
             buildCb = BuildFromBriefing;
             toTitleCb = TeardownToTitle;
             toNextCb = TeardownToNextBriefing;
+            toBriefCb = TitleToBriefing;
             nopCb = Nop;
         }
 
@@ -106,7 +114,7 @@ namespace Star
                     TickPlaying(dt, unscaledDt, s);
                     break;
                 case GameState.Paused:
-                    if (s.pause && frame != pauseFrame) Resume();
+                    if (s.pause && frame != pauseFrame && !G.SettingsOpen) Resume();
                     else if (AutoPilot) { autoT += unscaledDt; if (autoT > 1.5f) Resume(); }
                     break;
                 case GameState.Briefing:
@@ -145,8 +153,10 @@ namespace Star
             if (frame == playFrame)
             {
                 // the click / key that closed a modal screen must not also act on the first frame back
-                s.fire = false; s.altFire = false; s.dodge = false; s.switchMode = false; s.targetNext = false; s.launchSquad = 0;
+                s.fire = false; s.altFire = false; s.dodge = false; s.switchMode = false; s.targetNext = false; s.launchSquad = 0; s.aimToggle = s.fightToggle = false;
             }
+            // a button still held from the menu or from the cockpit does nothing here until it has been let go once
+            if (Pc.WaitRelease) { if (s.fire || s.altHeld) s.fire = s.altFire = s.altHeld = false; else Pc.WaitRelease = false; }
             Radio.Tick();
             Pc.Tick(dt, s, !B.Over);
             B.Tick(dt);
@@ -227,7 +237,11 @@ namespace Star
 
             if (tut != Tut.Off && tut != Tut.Done) { TickTutorial(udt); return; }
 
-            if (!startHintShown && B.MissionIndex > 0 && B.Time > 12f && !string.IsNullOrEmpty(d.hintAtStart))
+            // a word for the captain is no use to a pilot: it waits for the bridge, and goes when he takes off
+            if (startHintShown && hintText == d.hintAtStart && hintText != null && G.W.mode != PlayerMode.Command) SetHint(null, 0f);
+            // the two ways of fighting are pointed out once, whichever battle comes first
+            if (!Sv.Data.modesTold && G.W.mode == PlayerMode.Command && B.Time > 5f && B.Time < 11f) { ToldModes(); modesT = B.Time; SetHint(HintModes, 10f); }
+            if (!startHintShown && G.W.mode == PlayerMode.Command && B.MissionIndex > 0 && B.Time > Mathf.Max(12f, modesT + 11f) && !string.IsNullOrEmpty(d.hintAtStart))
             {
                 startHintShown = true;
                 SetHint(d.hintAtStart, 9f);
@@ -239,9 +253,6 @@ namespace Star
                 Radio.Chatter(Chat.EnemyBombers, null, true);
             }
             else if (B.ThreatBombers[0] >= 3) Radio.Chatter(Chat.EnemyBombers);
-            bool dock = Pc.CanDock && G.W.mode == PlayerMode.Fighter;
-            if (dock && !dockHintOn && (hintT <= 0f || hintText == null)) { dockHintOn = true; SetHint(HintDockShort, 0f); }
-            else if (!dock && dockHintOn) { dockHintOn = false; if (hintText == HintDockShort) SetHint(null, 0f); }
         }
 
         void TickTutorial(float udt)
@@ -253,12 +264,21 @@ namespace Star
             {
                 case Tut.Aim:
                     if (B.Time < 6f) return;
-                    if (hintText != HintAim) SetHint(HintAim, 0f);
-                    if ((B.PlayerMainShots >= 6 && tutT > 6f) || tutT > (quick ? 12f : 28f) || fly) Next(fly ? Tut.Fly : Tut.Salvo);
+                    string aim = B.AutoLay ? HintLay : HintAim;
+                    if (hintText != aim) SetHint(aim, 0f);
+                    if ((B.PlayerMainShots >= 6 && tutT > 6f) || tutT > (quick ? 12f : 28f) || fly) Next(fly ? Tut.Fly : Tut.Modes);
+                    break;
+                case Tut.Modes:
+                    if (hintText != HintModes) { SetHint(HintModes, 0f); ToldModes(); }
+                    if (((Pc.LaySwitches > 0 || Pc.FightOrders > 0) && tutT > 5f) || tutT > (quick ? 10f : 20f) || fly) Next(fly ? Tut.Fly : Tut.Salvo);
                     break;
                 case Tut.Salvo:
                     if (hintText != HintSalvo) SetHint(HintSalvo, 0f);
-                    if (B.SalvosFired > 0 || tutT > (quick ? 10f : 30f) || fly) Next(fly ? Tut.Fly : Tut.Squads);
+                    if (B.SalvosFired > 0 || tutT > (quick ? 10f : 30f) || fly) Next(fly ? Tut.Fly : Tut.Shell);
+                    break;
+                case Tut.Shell:
+                    if (hintText != HintShell) SetHint(HintShell, 0f);
+                    if ((Pc.ShellSwitches > 0 && tutT > 5f) || tutT > (quick ? 8f : 22f) || fly) Next(fly ? Tut.Fly : Tut.Squads);
                     break;
                 case Tut.Squads:
                     if (hintText != HintSquads) SetHint(HintSquads, 0f);
@@ -266,7 +286,11 @@ namespace Star
                     break;
                 case Tut.Mark:
                     if (hintText != HintMark) SetHint(HintMark, 0f);
-                    if (Pc.FocusMarks > 0 || tutT > (quick ? 10f : 30f) || fly) Next(fly ? Tut.Fly : Tut.Launch);
+                    if (Pc.FocusMarks > 0 || tutT > (quick ? 10f : 30f) || fly) Next(fly ? Tut.Fly : Tut.Orders);
+                    break;
+                case Tut.Orders:
+                    if (hintText != HintOrders) SetHint(HintOrders, 0f);
+                    if (Pc.OrdersGiven > 0 || tutT > (quick ? 8f : 24f) || fly) Next(fly ? Tut.Fly : Tut.Launch);
                     break;
                 case Tut.Launch:
                     if (hintText != HintLaunch) SetHint(HintLaunch, 0f);
@@ -276,21 +300,33 @@ namespace Star
                 case Tut.Fly:
                     if (!fly) { Next(Pc.Docks > 0 ? Tut.Done : Tut.Launch); break; }
                     if (hintText != HintFly) SetHint(HintFly, 0f);
-                    if (tutT > 14f || Pc.CanDock && tutT > 6f) Next(Tut.Dock);
+                    if (tutT > 12f) Next(Tut.Shoot);
+                    break;
+                case Tut.Shoot:
+                    if (!fly) { Next(Pc.Docks > 0 ? Tut.Done : Tut.Launch); break; }
+                    if (hintText != HintShoot) SetHint(HintShoot, 0f);
+                    if (tutT > 14f) Next(Tut.Subs);
+                    break;
+                case Tut.Subs:
+                    if (!fly) { Next(Pc.Docks > 0 ? Tut.Done : Tut.Launch); break; }
+                    if (hintText != HintSubs) SetHint(HintSubs, 0f);
+                    if (B.SubsByPlayer > 0 || tutT > 16f) Next(Tut.Dock);
                     break;
                 case Tut.Dock:
                     if (!fly) { Next(Tut.Done); break; }
                     if (hintText != HintDock) SetHint(HintDock, 0f);
+                    if (tutT > 14f) Next(Tut.Done);
                     break;
             }
             if (tut == Tut.Done)
             {
                 SetHint(null, 0f);
-                if (!Sv.Data.tutorialDone) { Sv.Data.tutorialDone = true; Sv.SaveNow(); }
+                if (!Sv.Data.tutorialDone) { Sv.Data.tutorialDone = true; Sv.SaveSoon(); }
             }
         }
 
         void Next(Tut t) { tut = t; tutT = 0f; }
+        void ToldModes() { if (!Sv.Data.modesTold) { Sv.Data.modesTold = true; Sv.SaveSoon(); } }
 
         void SetHint(string text, float seconds)
         {
@@ -314,7 +350,7 @@ namespace Star
             playFrame = frame;
             autoT = 0f;
             scriptIndex = 0;
-            contactSaid = critSaid = startHintShown = bomberHintShown = dockHintOn = false;
+            contactSaid = critSaid = startHintShown = bomberHintShown = false; modesT = 0f;
             hintText = null; hintT = 0f;
             tut = m == 0 ? Tut.Aim : Tut.Off;
             tutT = 0f;
@@ -325,6 +361,8 @@ namespace Star
             G.Audio?.SetMuffled(false);
             music = MusicState.None;
             SetMusic(MusicState.Approach);
+            // the window lost the keyboard while the picture was dark: the battle does not begin without its captain
+            if (!UnityEngine.Application.isFocused && !AutoTest.Enabled && !AutoPilot) Pause();
         }
 
         void Teardown()
@@ -343,23 +381,24 @@ namespace Star
             autoT = 0f;
             MissionDef d = B.Def;
             bool victory = B.Victory;
+            float took = Mathf.Max(0f, B.Time - B.OverT);                      // (without the last ship's end)
             Ship f = G.W.flagship;
             float hull01 = f != null && f.alive ? Mathf.Clamp01(f.hull / Mathf.Max(1f, f.maxHull)) : 0f;
             int score = B.Score;
-            if (victory) score += 4000 + 1500 * mission + Mathf.RoundToInt(Mathf.Max(0f, d.par * 1.5f - B.Time) * 10f) + Mathf.RoundToInt(hull01 * 4000f);
+            if (victory) score += 4000 + 1500 * mission + Mathf.RoundToInt(Mathf.Max(0f, d.par * 1.5f - took) * 10f) + Mathf.RoundToInt(hull01 * 4000f);
             string rank = "C";
             if (victory)
             {
-                int pts = 0;
-                if (B.Time <= d.par) pts += 2; else if (B.Time <= d.par * 1.4f) pts += 1;
-                if (B.CapitalsLost == 0) pts += 2; else if (B.CapitalsLost == 1) pts += 1;
-                if (hull01 >= 0.7f) pts += 2; else if (hull01 >= 0.4f) pts += 1;
-                if (B.PlayerKills >= d.killTarget) pts += 2; else if (B.PlayerKills * 2 >= d.killTarget) pts += 1;
-                rank = pts >= 7 ? "S" : pts >= 5 ? "A" : pts >= 3 ? "B" : "C";
+                // four things count alike, up to 2 points each: a quick win, own ships saved, the flagship's hull, the captain's kills
+                float pts = 2f * Mathf.InverseLerp(d.par * 1.5f, d.par, took);
+                pts += B.CapitalsLost == 0 ? 2f : B.CapitalsLost == 1 ? 1.2f : B.CapitalsLost == 2 ? 0.5f : 0f;
+                pts += 2f * Mathf.InverseLerp(0.2f, 0.9f, hull01);
+                pts += 2f * Mathf.Clamp01(B.PlayerKills / Mathf.Max(1f, d.killTarget));
+                rank = pts >= 7.2f ? "S" : pts >= 5.4f ? "A" : pts >= 2.8f ? "B" : "C";
             }
             int prevBest = Sv.Best(mission);
             bool newBest = Sv.RecordScore(mission, score);
-            if (victory) { Sv.Unlock(mission + 2); Sv.Data.victories++; } else Sv.Data.defeats++;
+            if (victory) { Sv.Unlock(mission + 2); Sv.Data.victories++; if (mission < Tables.Missions - 1) Sv.Data.rewardDue = true; } else Sv.Data.defeats++;
             Sv.SaveNow();
             lastResult = new ResultView
             {
@@ -369,7 +408,7 @@ namespace Star
                 newBest = newBest,
                 missionName = d.name,
                 rank = rank,
-                time = B.Time,
+                time = took,
                 score = score,
                 best = Mathf.Max(prevBest, score),
                 playerKills = B.PlayerKills,
@@ -408,6 +447,7 @@ namespace Star
             if (state != GameState.Choosing || transitioning || cards == null || cards.Count == 0) return;
             i = Mathf.Clamp(i, 0, cards.Count - 1);
             Sv.AddPick(cards[i].id);
+            Sv.Data.rewardDue = false;
             Sv.SaveNow();
             G.Ui?.HideUpgradeChoice();
             AfterChoice();
@@ -415,6 +455,7 @@ namespace Star
 
         void AfterChoice()
         {
+            if (rewardFirst) { rewardFirst = false; FadeThen(toBriefCb); return; }
             bool next = lastResult != null && lastResult.hasNext;
             FadeThen(next ? toNextCb : toTitleCb);
         }
@@ -456,17 +497,38 @@ namespace Star
 
         public TitleView TitleView()
         {
-            int[] best = new int[Tables.Missions];
-            for (int i = 0; i < best.Length; i++) best[i] = Sv.Best(i);
-            return new TitleView { unlocked = Sv.Data.unlocked, best = best, missionNames = Missions.Names(), settings = Sv.Settings };
+            int[] best = new int[Tables.Missions]; string[] places = new string[Tables.Missions];
+            for (int i = 0; i < best.Length; i++) { best[i] = Sv.Best(i); places[i] = Missions.Get(i).place; }
+            return new TitleView { unlocked = Sv.Data.unlocked, best = best, missionNames = Missions.Names(), places = places, settings = Sv.Settings };
         }
 
         void OnStart(int m)
         {
             if (state != GameState.Title || transitioning) return;
             int max = AutoPilot ? Tables.Missions - 1 : Sv.Data.unlocked - 1;
+            startMission = Mathf.Clamp(m, 0, Mathf.Max(0, max));
+            FadeThen(toBriefCb);                                   // the battlefield behind the menu changes under the fade
+        }
+
+        bool rewardFirst;
+        void TitleToBriefing()
+        {
+            transitioning = false;
             G.Ui?.HideTitle();
-            GoBriefing(Mathf.Clamp(m, 0, Mathf.Max(0, max)));
+            // a reward that was won but not chosen, because the game was closed, comes first
+            if (Sv.Data.rewardDue)
+            {
+                cards = Upgrades.Offer(Sv.Data.picks, rng);
+                if (cards.Count > 0)
+                {
+                    rewardFirst = true; state = GameState.Choosing; autoT = 0f;
+                    G.Ui?.HideTitle();
+                    G.Ui?.ShowUpgradeChoice("前回の戦果報酬 — 強化をひとつ選択", cards, onPickCb);
+                    return;
+                }
+                Sv.Data.rewardDue = false;
+            }
+            GoBriefing(startMission);
         }
 
         void GoBriefing(int m)
@@ -475,7 +537,7 @@ namespace Star
             state = GameState.Briefing;
             autoT = 0f;
             G.Ui?.SetHudVisible(false);
-            G.Ui?.ShowBriefing(Briefing(m), onLaunchCb);
+            G.Ui?.ShowBriefing(Briefing(m), onLaunchCb, onBackCb);
             SetMusic(MusicState.Title);
         }
 
@@ -491,29 +553,58 @@ namespace Star
             FadeThen(buildCb);
         }
 
+        /// <summary>Not this battle after all.</summary>
+        void OnBack()
+        {
+            if (state != GameState.Briefing || transitioning) return;
+            FadeThen(toTitleCb);
+        }
+
         void BuildFromBriefing()
         {
             transitioning = false;
             BuildBattle(mission);
         }
 
-        void Pause()
+        void Pause(string why = null)
         {
             state = GameState.Paused;
+            Pc.OrderOpen = false; Pc.OrderSel = -1;
+            Sv.Flush();
             pauseFrame = frame;
             autoT = 0f;
             G.Audio?.SetMuffled(true);
-            G.Ui?.ShowPause(new PauseView { missionName = B.Def != null ? B.Def.name : "", time = B.Time, score = B.Score, settings = Sv.Settings },
+            G.Ui?.ShowPause(new PauseView { missionName = why ?? (B.Def != null ? B.Def.name : ""), time = B.Time, score = B.Score, settings = Sv.Settings },
                 onResumeCb, onAbandonCb, onSettingsCb);
         }
 
         void Resume()
         {
-            if (state != GameState.Paused) return;
+            if (state != GameState.Paused || transitioning) return;
             G.Ui?.HidePause();
             G.Audio?.SetMuffled(false);
             state = GameState.Playing;
             playFrame = frame;
+            Pc.WaitRelease = true;
+        }
+
+        /// <summary>The window has lost the keyboard: nobody is on watch, so the battle waits.</summary>
+        public void FocusLost()
+        {
+            Sv.Flush();
+            if (state == GameState.Playing && !B.Over && !transitioning && !AutoPilot) Pause();
+        }
+        /// <summary>The pad in the player's hands has gone (battery, cable): the battle waits as well.</summary>
+        public void PadLost()
+        {
+            if (state != GameState.Playing || B.Over || transitioning || AutoPilot) return;
+            Pause("コントローラーの接続が切れました");
+        }
+        public void Quit()
+        {
+            // closed while the last ship was still going down: the victory counts all the same
+            if (state == GameState.Playing && B.Over && B.Victory) { Sv.Unlock(mission + 2); if (mission < Tables.Missions - 1) Sv.Data.rewardDue = true; Sv.SaveNow(); }
+            else Sv.Flush();
         }
 
         void Abandon()
@@ -535,6 +626,7 @@ namespace Star
                 d.screenShake = st.screenShake; d.invertY = st.invertY; d.sensitivity = st.sensitivity; d.fullscreen = st.fullscreen;
             }
             ApplySettings();
+            Pc.ViewSettings();
             Sv.SaveNow();
         }
 

@@ -21,8 +21,9 @@ if [ "${1:-}" != "--no-build" ]; then
     echo "\"Tools/check/sim_battle/Sim.cs\""
     echo "\"Assets/Scripts/Core/Contracts.cs\""
     echo "\"Assets/Scripts/Core/Layouts.cs\""
+    echo "\"Assets/Scripts/Core/WeakPoints.cs\""
     for f in Assets/Scripts/Logic/*.cs; do
-      case "$f" in *AudioMan.cs) ;; *) echo "\"$f\"";; esac
+      case "$f" in *AudioMan.cs|*Hands.cs) ;; *) echo "\"$f\"";; esac
     done
   } > "$RSP"
   DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 "$DOTNET" "$CSC" "@$RSP" || { echo "SIM BUILD FAILED"; exit 2; }

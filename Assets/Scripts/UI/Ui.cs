@@ -12,8 +12,14 @@ namespace Star
     {
         public static Ui I;
 
-        sealed class Btn { public VisualElement el; public Label label; public Action act; public bool enabled = true; }
-        sealed class Tween { public float t, dur, delay; public Action<float> f; public Action done; }
+        sealed class Btn
+        {
+            public VisualElement el; public Label label; public Action act; public bool enabled = true;
+            // a line of the settings: the keys left and right step its value (side); a click on the scale or on a word sets it (pick, 0 .. 1 along area)
+            public VisualElement area; public Action<int> side; public Action<float> pick; public bool slide;
+        }
+        Btn held;                                      // a slide the mouse has hold of
+        sealed class Tween { public float t, dur, delay; public Action<float> f; public Action done; public bool light; }
         sealed class ToastItem { public Label el; public float t; }
 
         VisualElement panelRoot, root;
@@ -35,11 +41,13 @@ namespace Star
         public bool Blocking => titleOn || briefOn || upOn || pauseOn || resultOn || fading;
 
         float flashT = 9f, flashDur = 1f, flashStr; float hurtV, lowPulse;
-        readonly List<ToastItem> toasts = new List<ToastItem>();
+        readonly List<ToastItem> toasts = new List<ToastItem>(); readonly Queue<string> toastWait = new Queue<string>(); float toastGap;
+        /// <summary>A title card is up: everything else that has something to say waits until it has gone.</summary>
+        bool CardUp => bannerT < bannerDur - 0.35f;
         struct RadioMsg { public string who, line; public Team team; }
         readonly Queue<RadioMsg> radioQ = new Queue<RadioMsg>();
-        float radioT; string radioFull = ""; bool radioOn;
-        float bannerT = 9f, bannerDur = 1f;
+        float radioT; string radioFull = ""; bool radioOn, radioCut, hintedOn;
+        float bannerT = 9f, bannerDur = 1f, bannerK = 1f, hintK = 1f; bool bannerAlarm, alarmOn;
         Action onEscape, onConfirm;
         int seenFor;
 
@@ -52,7 +60,8 @@ namespace Star
         public Ui()
         {
             I = this;
-            texVig = Tex(128, 128, (u, v) => { float dx = (u - 0.5f) * 2f, dy = (v - 0.5f) * 2f; float d = Mathf.Sqrt(dx * dx + dy * dy); float k = Mathf.Clamp01((d - 0.62f) / 0.8f); return new Color(1f, 1f, 1f, k * k * (3f - 2f * k)); });
+            AutoTest.OpenPage = TestPage; Hands.Where = TestWhere;
+            texVig = Tex(128, 128, (u, v) => { float dx = (u - 0.5f) * 2f, dy = (v - 0.5f) * 2f; float r = Mathf.Pow(Mathf.Pow(Mathf.Abs(dx), 2.6f) + Mathf.Pow(Mathf.Abs(dy), 2.6f), 1f / 2.6f); float k = Mathf.Clamp01((r - 0.86f) / 0.45f); return new Color(1f, 1f, 1f, k * k * (3f - 2f * k) * 0.92f); });      // gathers in the corners, hardly touches the sides
             GameObject go = new GameObject("Ui");
             go.SetActive(false);
             UnityEngine.Object.DontDestroyOnLoad(go);
@@ -74,15 +83,17 @@ namespace Star
 
             fontJp = MakeFont("Fonts/ZenKakuGothicNew-Bold");
             fontJpMed = MakeFont("Fonts/ZenKakuGothicNew-Medium");
-            fontNum = MakeFont("Fonts/Rajdhani-Bold");
+            fontNum = MakeFont("Fonts/Rajdhani-Bold", fontJp);
             fontsReady = true;
 
             root = E("root", panelRoot);
             root.style.unityFontDefinition = fontJp;
+            BuildScope();
             BuildHud();
             hintRoot = E("hint", root); hintLabel = L("", "hint-box", hintRoot); hintRoot.style.display = DisplayStyle.None;
             warnRoot = E("warn", root); warnLabel = L("", "warn-box", warnRoot); warnRoot.style.display = DisplayStyle.None;
             toastRoot = E("toasts", root);
+            BuildFilm();
             radioRoot = E("radio", root); radioWho = L("", "radio-who", radioRoot); radioLine = L("", "radio-line", radioRoot); radioRoot.style.display = DisplayStyle.None;
             bannerRoot = E("banner", root);
             bannerTitle = L("", "banner-title", bannerRoot); bannerLine = E("banner-line", bannerRoot); bannerSub = L("", "banner-sub", bannerRoot);
@@ -96,16 +107,23 @@ namespace Star
             flashEl = E("fill", root); flashEl.style.opacity = 0f;
             fadeEl = E("fill", root); fadeEl.style.backgroundColor = Color.black; fadeEl.style.opacity = 0f; fadeEl.style.display = DisplayStyle.None;
             hud.style.display = DisplayStyle.None;
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-noui") >= 0) root.style.opacity = 0f;      // pictures of the game alone (the icon, the press kit)
         }
 
-        StyleFontDefinition MakeFont(string path)
+        /// <summary>spare: where characters come from that this font does not have.</summary>
+        StyleFontDefinition MakeFont(string path, StyleFontDefinition spare = default(StyleFontDefinition))
         {
             Font f = Resources.Load<Font>(path);
             if (f == null) { Debug.LogWarning("Ui: font missing " + path); return new StyleFontDefinition(StyleKeyword.Null); }
             try
             {
                 var fa = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(f, 72, 8, UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 2048, 2048, UnityEngine.TextCore.Text.AtlasPopulationMode.Dynamic, true);
-                if (fa != null) return new StyleFontDefinition(FontDefinition.FromSDFFont(fa));
+                if (fa != null)
+                {
+                    var sp = spare.value.fontAsset;
+                    if (sp != null) fa.fallbackFontAssetTable = new List<UnityEngine.TextCore.Text.FontAsset> { sp };
+                    return new StyleFontDefinition(FontDefinition.FromSDFFont(fa));
+                }
             }
             catch (Exception e) { Debug.LogWarning("Ui: SDF font failed, using plain font. " + e.Message); }
             return new StyleFontDefinition(FontDefinition.FromFont(f));
@@ -191,8 +209,9 @@ namespace Star
         {
             flashEl.style.backgroundColor = c; flashStr = Mathf.Clamp01(strength); flashDur = Mathf.Max(0.05f, seconds); flashT = 0f;
         }
-        public void Banner(string title, string subtitle, float seconds = 2.6f)
+        public void Banner(string title, string subtitle, float seconds = 2.6f, bool alarm = false)
         {
+            bannerAlarm = alarm; bannerRoot.EnableInClassList("banner-alarm", alarm);
             bannerTitle.text = title ?? ""; bannerSub.text = subtitle ?? "";
             bannerSub.style.display = string.IsNullOrEmpty(subtitle) ? DisplayStyle.None : DisplayStyle.Flex;
             bannerRoot.style.display = DisplayStyle.Flex;
@@ -201,41 +220,100 @@ namespace Star
         public void Toast(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
+            if (CardUp || toastWait.Count > 0) { if (toastWait.Count < 4 && !toastWait.Contains(text)) toastWait.Enqueue(text); return; }
+            PutToast(text);
+        }
+        void PutToast(string text)
+        {
+            // said already and still up: it stays a little longer instead of standing there twice
+            for (int i = 0; i < toasts.Count; i++) if (toasts[i].el.text == text) { toasts[i].t = Mathf.Min(toasts[i].t, 0.5f); toasts[i].el.style.opacity = 1f; return; }
             while (toasts.Count >= 4) { toasts[0].el.RemoveFromHierarchy(); toasts.RemoveAt(0); }
             var t = new ToastItem { el = L(text, "toast", toastRoot) };
             Enter(t.el, 0f, -30f, 0f, 0.25f);
             toasts.Add(t);
         }
+        /// <summary>Breaks a line of Japanese after at most per full-width characters, never leaving closing punctuation at the head of a line.</summary>
+        static string Wrap(string s, int per)
+        {
+            const string Close = "！？。、」〉）…ー";
+            if (s.IndexOf('\n') < 0)
+            {
+                float all = 0f;
+                for (int i = 0; i < s.Length; i++) all += s[i] < 0x80 ? 0.55f : 1f;
+                if (all <= per) return s;
+                if (all <= per * 1.9f)
+                {
+                    int best = -1; float bestV = 1e9f, x = 0f;
+                    for (int i = 0; i < s.Length - 1; i++)
+                    {
+                        x += s[i] < 0x80 ? 0.55f : 1f;
+                        char c = s[i], n = s[i + 1];
+                        if (x > per || all - x > per || Close.IndexOf(n) >= 0 || c == '〈' || c == '「' || (c < 0x80 && n < 0x80)) continue;
+                        bool stop = c == '。' || c == '！' || c == '？' || c == '　' || c == ' ', pause = c == '、' || c == '〉';
+                        // failing that, after a particle: between hiragana and a kanji or katakana the phrase usually turns
+                        bool turn = c >= 0x3041 && c <= 0x309F && !(n >= 0x3041 && n <= 0x309F);
+                        float v = Mathf.Abs(x - all * 0.5f) + (stop ? 0f : pause ? 2.5f : turn ? 4f : 12f);
+                        if (v < bestV) { bestV = v; best = i; }
+                    }
+                    if (best >= 0) return s.Substring(0, best + 1).TrimEnd(' ', '　') + "\n" + s.Substring(best + 1).TrimStart(' ', '　');
+                }
+            }
+            var sb = new System.Text.StringBuilder(s.Length + 4);
+            float w = 0f;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                float cw = c < 0x80 ? 0.55f : 1f;
+                if (c == '\n') { sb.Append(c); w = 0f; continue; }
+                if (w + cw > per && Close.IndexOf(c) < 0) { sb.Append('\n'); w = 0f; if (c == ' ' || c == '　') continue; }
+                sb.Append(c); w += cw;
+            }
+            return sb.ToString();
+        }
+        string hintRaw;
         public void Hint(string textOrNull)
         {
+            hintRaw = textOrNull;
             if (string.IsNullOrEmpty(textOrNull)) { hintRoot.style.display = DisplayStyle.None; return; }
-            if (hintLabel.text != textOrNull) { hintLabel.text = textOrNull; Enter(hintLabel, 0f, 0f, 12f, 0.3f); }
+            string shown = Prompt.Text(textOrNull);
+            if (hintLabel.text != shown) { hintLabel.text = shown; Enter(hintLabel, 0f, 0f, 12f, 0.3f); }
             hintRoot.style.display = DisplayStyle.Flex;
         }
         public void Radio(string speaker, string line, Team team)
         {
             if (string.IsNullOrEmpty(line)) return;
+            // the battle is decided: what was still waiting to be said does not matter any more
+            bool over = Game.I != null && Game.I.B.Over;
+            if (over && !radioCut) { radioQ.Clear(); if (radioOn) radioT = 1e3f; }
+            radioCut = over;
             if (radioQ.Count >= 3) return;
             radioQ.Enqueue(new RadioMsg { who = speaker ?? "", line = line, team = team });
         }
+        // the next page takes keys and clicks as soon as it begins to appear; a new fade may then start from wherever the old one is
+        bool covering; float fadeA, settleT; int fadeGen, settle;
         public void Fade(Action onCovered, Action onDone)
         {
-            fading = true;
+            int gen = ++fadeGen; float from = fadeA;
+            fading = covering = true;
             fadeEl.style.display = DisplayStyle.Flex;
-            Tw(0.45f, k => fadeEl.style.opacity = k, () =>
+            Tw(0.45f, k => { if (gen == fadeGen) fadeEl.style.opacity = fadeA = Mathf.Lerp(from, 1f, k); }, () =>
             {
                 try { if (onCovered != null) onCovered(); } catch (Exception e) { Debug.LogException(e); }
-                Tw(0.6f, k => fadeEl.style.opacity = 1f - k, () =>
+                covering = false; settle = 3; settleT = 0f;
+                Tw(0.6f, k => { if (gen == fadeGen) fadeEl.style.opacity = fadeA = 1f - k; }, () =>
                 {
+                    if (gen != fadeGen) return;
                     fadeEl.style.display = DisplayStyle.None; fading = false;
                     try { if (onDone != null) onDone(); } catch (Exception e) { Debug.LogException(e); }
-                }, 0.15f);
+                }, 0.10f);
+                tweens[tweens.Count - 1].light = true;
             });
         }
 
         // ───────────────────────── frame ─────────────────────────
         public void Tick(float udt)
         {
+            if (Prompt.Tick() && !string.IsNullOrEmpty(hintRaw)) hintLabel.text = Prompt.Text(hintRaw);
             click = false; mouseMoved = false;
             Mouse ms = Mouse.current;
             bool haveMouse = ms != null && panelRoot.panel != null;
@@ -248,9 +326,16 @@ namespace Star
             }
             if (lockT > 0f) lockT -= udt;
 
+            // what was just built is drawn for the first time in the dark: it grows light only when three frames have come on time
+            if (settle > 0)
+            {
+                settleT += udt; settle = Time.unscaledDeltaTime < 0.025f ? settle - 1 : 3;
+                if (settleT > 0.8f) settle = 0;
+            }
             for (int i = 0; i < tweens.Count; i++)
             {
                 Tween t = tweens[i];
+                if (t.light && settle > 0) continue;
                 if (t.delay > 0f) { t.delay -= udt; if (t.delay > 0f) continue; t.f(0f); continue; }
                 t.t += udt;
                 float k = Mathf.Clamp01(t.t / t.dur);
@@ -268,8 +353,12 @@ namespace Star
 
             TickButtons();
             if (hudOn) TickHud(udt);
+            TickFilm(udt);
 
             // toasts
+            toastGap -= udt;
+            if (!hudOn) toastWait.Clear();
+            else if (toastWait.Count > 0 && !CardUp && toastGap <= 0f) { PutToast(toastWait.Dequeue()); toastGap = 0.45f; }
             for (int i = toasts.Count - 1; i >= 0; i--)
             {
                 toasts[i].t += udt;
@@ -285,26 +374,32 @@ namespace Star
                 float life = 2.4f + radioFull.Length * 0.075f;
                 if (radioT > life) { radioOn = false; Show(radioRoot, false, 0.3f); }
             }
-            else if (radioQ.Count > 0 && hudOn && !Blocking)
+            else if (radioQ.Count > 0 && hudOn && !Blocking && !CardUp)
             {
                 var m = radioQ.Dequeue();
                 radioWho.text = m.who; radioWho.style.color = TeamCol(m.team);
                 radioRoot.style.borderLeftColor = TeamCol(m.team);
-                radioFull = m.line; radioLine.text = ""; radioT = 0f; radioOn = true;
+                radioFull = Wrap(m.line, bridgeOn ? 23 : 25); radioLine.text = ""; radioT = 0f; radioOn = true;
                 Show(radioRoot, true, 0.15f);
             }
-            if (!hudOn && radioOn) { radioOn = false; radioRoot.style.display = DisplayStyle.None; radioQ.Clear(); }
+            if (!hudOn) { if (radioOn) { radioOn = false; radioRoot.style.display = DisplayStyle.None; } radioQ.Clear(); }
+            bool hinted = hintRoot.style.display == DisplayStyle.Flex && !CardUp && !Gfx.Film;
+            if (hinted != hintedOn) { hintedOn = hinted; root.EnableInClassList("hinted", hinted); }              // (on the bridge the advice stands at the top: the radio makes room)
+            hintRoot.style.opacity = hintK = Mathf.MoveTowards(hintK, CardUp || hallOn || (hs != null && hs.orderOpen) ? 0f : 1f, udt / 0.2f);
             // banner
             if (bannerT < bannerDur)
             {
                 bannerT += udt;
                 float a = Mathf.Clamp01(bannerT / 0.35f) * Mathf.Clamp01((bannerDur - bannerT) / 0.5f);
-                bannerRoot.style.opacity = a;
+                bannerK = Mathf.MoveTowards(bannerK, hs != null && hs.orderOpen ? 0f : 1f, udt / 0.12f);      // (the wheel has the screen to itself)
+                bannerRoot.style.opacity = a * bannerK;
                 float open = M.EaseOut(Mathf.Clamp01(bannerT / 0.6f));
-                bannerLine.style.width = 760f * open;
-                bannerTitle.style.letterSpacing = Mathf.Lerp(40f, 14f, open);
+                bannerLine.style.width = (bannerAlarm ? 560f : 760f) * open;
+                bannerTitle.style.letterSpacing = bannerAlarm ? Mathf.Lerp(24f, 8f, open) : Mathf.Lerp(40f, 14f, open);
                 if (bannerT >= bannerDur) bannerRoot.style.display = DisplayStyle.None;
             }
+            bool al = bannerAlarm && bannerT < bannerDur;
+            if (al != alarmOn) { alarmOn = al; root.EnableInClassList("alarmed", al); }           // (warnings and kills make room below it)
             // flash + damage vignette
             if (flashT < flashDur)
             {
@@ -314,13 +409,14 @@ namespace Star
             }
             else flashEl.style.opacity = 0f;
             hurtV = Mathf.MoveTowards(hurtV, 0f, udt * 1.6f);
-            float lowA = lowHull && hudOn ? 0.26f + 0.14f * Mathf.Sin(Time.unscaledTime * 5f) : 0f;
+            if (Gfx.Film) hurtV = 0f;                              // the last shot is a picture, not a warning
+            float lowA = lowHull && hudOn && !Gfx.Film ? 0.15f + 0.06f * Mathf.Sin(Time.unscaledTime * 4.2f) : 0f;
             lowPulse = M.Damp(lowPulse, lowA, 6f, udt);
-            vig.style.opacity = Mathf.Clamp01(Mathf.Max(hurtV * 0.85f, lowPulse));
+            vig.style.opacity = Mathf.Clamp01(Mathf.Max(hurtV * 0.21f, lowPulse));      // a warning at the edges, never a red curtain
 
             // cursor: locked while flying / commanding with a real mouse
             bool aiming = hudOn && !Blocking && st == GameState.Playing;
-            bool realMouse = G.Input == null || G.Input.Override == null;
+            bool realMouse = !AutoTest.Enabled && (G.Input == null || G.Input.Override == null);
             if (realMouse)
             {
                 var want = aiming ? CursorLockMode.Locked : CursorLockMode.None;
@@ -330,18 +426,27 @@ namespace Star
         }
 
         // ───────────────────────── polled buttons ─────────────────────────
+        /// <summary>How far along an element the mouse is, 0 .. 1.</summary>
+        float Along(VisualElement e) { Rect r = e.worldBound; return Mathf.Clamp01((mousePanel.x - r.x) / Mathf.Max(1f, r.width)); }
+        bool Inside(VisualElement e) { Rect r = e.worldBound; return mousePanel.x > r.xMin - 14f && mousePanel.x < r.xMax + 14f; }
         bool Pressed(Key k) { Keyboard kb = Keyboard.current; return kb != null && kb[k].wasPressedThisFrame; }
 
         void TickButtons()
         {
-            List<Btn> list = setOn ? setBtns : pauseOn ? pauseBtns : resultOn ? resultBtns : upOn ? upBtns : briefOn ? briefBtns : titleOn ? titleBtns : null;
-            if (fading) list = null;
+            List<Btn> list = setOn ? setBtns : helpOn ? helpBtns : pauseOn ? pauseBtns : resultOn ? resultBtns : upOn ? upBtns : briefOn ? briefBtns : titleOn ? titleBtns : null;
+            if (covering) list = null;
             if (list != activeList)
             {
                 if (hot != null) hot.el.RemoveFromClassList("hover");
-                hot = null; sel = -1; activeList = list; lockT = 0.25f;
+                hot = null; sel = -1; activeList = list; lockT = list == resultBtns ? 1.1f : 0.25f;            // (the salvo key is still going when the result comes up)
             }
             if (list == null || list.Count == 0) return;
+            Mouse ms = Mouse.current;
+            if (held != null)
+            {
+                if (ms != null && ms.leftButton.isPressed && list == setBtns) { held.pick(Along(held.area)); return; }
+                held = null;
+            }
             Btn over = null;
             for (int i = 0; i < list.Count; i++)
             {
@@ -352,7 +457,20 @@ namespace Star
             int move = 0;
             if (Pressed(Key.DownArrow) || Pressed(Key.S)) move = 1;
             if (Pressed(Key.UpArrow) || Pressed(Key.W)) move = -1;
+            Gamepad gp = Gamepad.current;
+            if (gp != null)
+            {
+                if (gp.dpad.down.wasPressedThisFrame || gp.leftStick.down.wasPressedThisFrame || (upOn && (gp.dpad.right.wasPressedThisFrame || gp.leftStick.right.wasPressedThisFrame))) move = 1;
+                if (gp.dpad.up.wasPressedThisFrame || gp.leftStick.up.wasPressedThisFrame || (upOn && (gp.dpad.left.wasPressedThisFrame || gp.leftStick.left.wasPressedThisFrame))) move = -1;
+            }
             if (upOn && !setOn) { if (Pressed(Key.RightArrow) || Pressed(Key.D)) move = 1; if (Pressed(Key.LeftArrow) || Pressed(Key.A)) move = -1; }
+            int side = 0;
+            if (!upOn || setOn)
+            {
+                if (Pressed(Key.RightArrow) || Pressed(Key.D) || (gp != null && (gp.dpad.right.wasPressedThisFrame || gp.leftStick.right.wasPressedThisFrame))) side = 1;
+                if (Pressed(Key.LeftArrow) || Pressed(Key.A) || (gp != null && (gp.dpad.left.wasPressedThisFrame || gp.leftStick.left.wasPressedThisFrame))) side = -1;
+                if (side != 0 && move == 0 && sel >= 0 && sel < list.Count && list[sel].side == null && list[sel].el.ClassListContains("tbtn")) { move = side; side = 0; }      // the row at the foot of the title
+            }
             if (move != 0)
             {
                 int n = list.Count, s = sel;
@@ -367,11 +485,13 @@ namespace Star
                 if (hot != null) { hot.el.AddToClassList("hover"); if (mouseMoved) Sfx(Snd.UiMove, 0.4f); }
             }
             if (lockT > 0f) return;
-            bool enter = Pressed(Key.Enter) || Pressed(Key.Space);
-            if (click && over != null && over.enabled) { Sfx(Snd.UiClick); lockT = 0.2f; over.act(); }
-            else if (enter && cur != null && cur.enabled) { Sfx(Snd.UiClick); lockT = 0.2f; cur.act(); }
+            bool enter = Pressed(Key.Enter) || Pressed(Key.Space) || (gp != null && gp.buttonSouth.wasPressedThisFrame), esc = Pressed(Key.Escape) || (gp != null && gp.buttonEast.wasPressedThisFrame);
+            if (side != 0 && cur != null && cur.side != null) { cur.side(side); Sfx(Snd.UiMove, 0.6f); }
+            else if (click && over != null && over.enabled && over.pick != null && Inside(over.area)) { Sfx(Snd.UiClick, 0.7f); over.pick(Along(over.area)); if (over.slide) held = over; }
+            else if (click && over != null && over.enabled) { if (over.act != null) { Sfx(Snd.UiClick); lockT = 0.2f; over.act(); } }
+            else if (enter && cur != null && cur.enabled) { if (cur.act != null) { Sfx(Snd.UiClick); lockT = 0.2f; cur.act(); } }
             else if (enter && cur == null && onConfirm != null && !setOn) { Sfx(Snd.UiConfirm); lockT = 0.2f; onConfirm(); }
-            else if (Pressed(Key.Escape) && onEscape != null) { Sfx(Snd.UiBack); lockT = 0.25f; onEscape(); }
+            else if (esc && onEscape != null) { Sfx(Snd.UiBack); lockT = 0.25f; onEscape(); }
         }
     }
 }

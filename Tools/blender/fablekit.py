@@ -312,10 +312,12 @@ def tris(obs):
 
 
 # ───────────────────────── ambient occlusion bake ─────────────────────────
-def bake_ao(objs, strength=0.55, dist=1.2, samples=20, ground=True, skip_emissive=True):
+def bake_ao(objs, strength=0.55, dist=1.2, samples=20, ground=True, skip_emissive=True, around=()):
     """Darken vertex colours by ray-cast ambient occlusion over the whole model (plus an implicit ground plane)."""
     verts, polys = [], []
-    for o in objs:
+    for o in list(objs) + list(around):                # around = things that cast occlusion but are not painted
+        if o.get('mat') == 3:                          # (glass lets the light through)
+            continue
         base = len(verts)
         off = Vector(o.location)
         verts += [v.co + off for v in o.data.vertices]
@@ -361,12 +363,35 @@ def bake_ao(objs, strength=0.55, dist=1.2, samples=20, ground=True, skip_emissiv
                                 hit += w * (1.0 - t / dist)
                     occ = hit / tot if tot > 0 else 0.0
                     cache[key] = occ
+        # where the surface runs on smoothly across an edge both sides take the same shade
+        near = {}
+        for (vi, x, y, z), occ in cache.items():
+            near.setdefault(vi, []).append((Vector((x, y, z)), occ))
+        for p in me.polygons:
+            n = p.normal
+            for li in p.loop_indices:
                 c = attr.data[li].color_srgb
                 if skip_emissive and c[3] < 0.5:
                     continue
-                k = 1.0 - strength * occ
+                q = [occ for m, occ in near[me.loops[li].vertex_index] if m.dot(n) > 0.82]
+                k = 1.0 - strength * (sum(q) / len(q))
                 # occluded creases drift slightly toward a cool tone instead of plain black
                 attr.data[li].color_srgb = (c[0] * k, c[1] * k, c[2] * (k * 0.92 + 0.08), c[3])
+
+
+def split_long(ob, longest):
+    """Halve edges until none is longer: gives a wide plain surface enough corners to carry baked shade. Colours are carried along."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    for _ in range(7):
+        es = [e for e in bm.edges if e.calc_length() > longest]
+        if not es:
+            break
+        bmesh.ops.subdivide_edges(bm, edges=es, cuts=1, use_grid_fill=True)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    return ob
 
 
 # ───────────────────────── export ─────────────────────────
@@ -429,7 +454,7 @@ def export_model(name, objs, path, ao=True, ao_strength=0.55, ao_dist=1.2, ao_gr
             tri = []
             for li in t.loops:
                 co = me.vertices[me.loops[li].vertex_index].co
-                n = cn[li].vector
+                n = cn[li].vector if o.get('mat') != 4 else me.vertices[me.loops[li].vertex_index].normal      # (wires: outward from their middle, Hull.shader widens them along it)
                 c = attr.data[li].color_srgb
                 key = (round(co.x, 5), round(co.y, 5), round(co.z, 5), round(n.x, 3), round(n.y, 3), round(n.z, 3),
                        int(c[0] * 255 + 0.5), int(c[1] * 255 + 0.5), int(c[2] * 255 + 0.5), int((1.0 - c[3]) * 255 + 0.5))

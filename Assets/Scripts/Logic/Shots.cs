@@ -48,6 +48,9 @@ namespace Star
         readonly Dictionary<Missile, float> torpHp = new Dictionary<Missile, float>();
         float maxShotSpeed = 950f;                   // fastest shot seen (sizes the hash padding)
         int ring;                                    // pool-full overwrite cursor
+        const float BurstNear = 36f;                 // flak passing this close to the player's fighter may burst there (sight and shake only)
+        float burstCd;
+        readonly Rng rng = new Rng(616);
 
         // diagnostics (read by the headless sim)
         public int hitsCraft, hitsCapital, hitsTorpedo, torpedoesDowned, missileHits, missileFizzles, dropped;
@@ -225,11 +228,28 @@ namespace Star
         {
             World w = G.W;
             Shot[] arr = w.shots;
+            Ship me = w.mode == PlayerMode.Fighter && w.player != null && w.player.alive && !w.player.capital ? w.player : null;
+            burstCd -= dt;
             for (int i = 0; i < w.shotCount; i++)
             {
                 Vector3 p0 = arr[i].pos;
                 Vector3 d = arr[i].vel * dt;
                 bool hit = Collide(i, p0, d);
+                if (!hit && arr[i].kind == ShotKind.Sanshiki) hit = SanFuse(ref arr[i], p0, d, dt);
+                else if (!hit && arr[i].kind == ShotKind.Secondary && arr[i].life - dt <= 0f) { SecBurst(ref arr[i], p0 + d); hit = true; }
+                if (!hit && me != null && burstCd <= 0f && arr[i].kind == ShotKind.Flak && arr[i].team != me.team)
+                {
+                    // proximity fuse: the shell goes off beside the player
+                    Vector3 rel = me.pos - p0;
+                    float dd = d.sqrMagnitude, u = dd > 1e-6f ? Mathf.Clamp01(Vector3.Dot(rel, d) / dd) : 0f;
+                    Vector3 cp = p0 + d * u;
+                    if ((cp - me.pos).sqrMagnitude < BurstNear * BurstNear && u < 1f)
+                    {
+                        burstCd = rng.Range(0.05f, 0.16f);
+                        if (G.Fx != null) G.Fx.FlakBurst(cp + rng.OnSphere() * 5f, arr[i].team);
+                        hit = true;
+                    }
+                }
                 arr[i].life -= dt;
                 if (hit || arr[i].life <= 0f)
                 {
@@ -243,6 +263,78 @@ namespace Star
             }
         }
 
+        /// <summary>Type 3 shell: opens when its fuse runs out or an enemy craft comes close. True when it has burst.</summary>
+        bool SanFuse(ref Shot sh, Vector3 p0, Vector3 d, float dt)
+        {
+            Vector3 dir = sh.vel.normalized;
+            float near = Tables.SanFuse;
+            bool go = sh.life - dt <= 0f;
+            Vector3 at = p0 + d;
+            // the proximity part arms once the shell is well clear of the ship that fired it
+            if (!go && (sh.owner == null || (p0 - sh.owner.pos).sqrMagnitude > 420f * 420f))
+            {
+                for (int i = 0; i < craftN && !go; i++)
+                {
+                    Ship c = craft[i];
+                    if (c.team == sh.team || !c.alive) continue;
+                    Vector3 rel = c.pos - p0; float f = Vector3.Dot(rel, dir);
+                    if (f < 0f || f > 260f) continue;
+                    if ((rel - dir * f).sqrMagnitude < near * near) { go = true; at = p0; }
+                }
+            }
+            if (!go) return false;
+            BurstSan(at, dir, sh.damage, sh.team, sh.owner);
+            return true;
+        }
+
+        void BurstSan(Vector3 at, Vector3 dir, float damage, Team team, Ship owner)
+        {
+            float reach = Tables.SanReach;
+            for (int i = 0; i < craftN; i++)
+            {
+                Ship c = craft[i];
+                if (c.team == team || !c.alive) continue;
+                Vector3 rel = c.pos - at; float f = Vector3.Dot(rel, dir);
+                if (f < -45f || f > reach) continue;
+                float w = 48f + Mathf.Max(0f, f) * 0.46f, l = (rel - dir * f).magnitude;
+                if (l > w) continue;
+                float k = 1f - 0.62f * Mathf.Max(0f, f) / reach - 0.25f * l / w;
+                bool shield = c.shield > 0f;
+                bool died = G.Battle != null && G.Battle.Damage(c, damage * k, c.pos - dir * c.radius, false, owner);
+                if (G.Fx != null) G.Fx.Impact(c.pos - dir * c.radius, -dir, ShotKind.Flak, team, shield, c);
+                if (owner != null && owner.isPlayer && G.Ui != null) G.Ui.HitMark(died ? HitKind.Kill : HitKind.Hull);
+            }
+            for (int j = 0; j < torpN; j++)
+            {
+                Missile tm = torps[j];
+                if (!tm.alive || tm.team == team) continue;
+                Vector3 rel = tm.pos - at; float f = Vector3.Dot(rel, dir);
+                if (f < -40f || f > reach * 0.8f || (rel - dir * f).magnitude > 45f + Mathf.Max(0f, f) * 0.4f) continue;
+                HitTorpedo(tm, 200f, ShotKind.Flak, team, tm.pos, dir);
+            }
+            if (G.Fx != null) G.Fx.SanshikiBurst(at, dir, reach, team);
+        }
+
+        /// <summary>A time-fused secondary shell going off among aircraft.</summary>
+        void SecBurst(ref Shot sh, Vector3 at)
+        {
+            float r = Tables.SecBurst; bool any = false;
+            for (int i = 0; i < craftN; i++)
+            {
+                Ship c = craft[i];
+                if (c.team == sh.team || !c.alive) continue;
+                float d = (c.pos - at).magnitude;
+                if (d > r + c.radius) continue;
+                any = true;
+                float dmg = Tables.SecBurstDamage * (1f - 0.5f * d / (r + c.radius));
+                if (c.isPlayer) dmg *= 0.6f * IncomingScale(c);
+                Battle.OwnFlak = sh.owner != null && sh.owner.isPlayer;
+                if (G.Battle != null) G.Battle.Damage(c, dmg, c.pos, false, sh.owner);
+                Battle.OwnFlak = false;
+            }
+            if (G.Fx != null && (any || rng.Chance(0.6f))) G.Fx.FlakBurst(at, sh.team);
+        }
+
         bool Collide(int si, Vector3 p0, Vector3 d)
         {
             Shot[] arr = G.W.shots;
@@ -253,13 +345,21 @@ namespace Star
             bool flak = kind == ShotKind.Flak;
 
             float bestT = 2f; Ship victim = null; Vector3 hc = default(Vector3); float hr = 0f; int torp = -1;
+            bool fine = byPlayer && !owner.capital, plate = false; Vector3 plateN = default(Vector3);
 
-            // capitals: bounding sphere, then hull spheres
+            // capitals: bounding sphere, then hull spheres (the player's own guns: the real plating)
             for (int k = 0; k < capN; k++)
             {
                 Ship c = caps[k];
                 if (c.team == team || !c.alive) continue;
                 if (SegT(p0, d, c.pos, capBound[k]) > 1f) continue;
+                if (fine)
+                {
+                    float ft; Vector3 fn;
+                    int fr = FineHit(c, p0, d, out ft, out fn);
+                    if (fr > 0 && ft < bestT) { bestT = ft; victim = c; plate = true; plateN = fn; }
+                    if (fr >= 0) continue;
+                }
                 int e = capStart[k] + capCount[k];
                 for (int j = capStart[k]; j < e; j++)
                 {
@@ -281,7 +381,7 @@ namespace Star
                     float r = c.radius;
                     float re = byPlayer ? r * PlayerHitScale : (flak ? r + FlakProximity : r);
                     float t = SegT(p0, d, c.pos, re);
-                    if (t < bestT) { bestT = t; victim = c; hc = c.pos; hr = r; torp = -1; }
+                    if (t < bestT) { bestT = t; victim = c; hc = c.pos; hr = r; torp = -1; plate = false; }
                 }
                 else
                 {
@@ -302,22 +402,67 @@ namespace Star
                 return true;
             }
 
-            Vector3 nrm = hp - hc;
+            Vector3 nrm = plate ? plateN : hp - hc;
             float nl = nrm.magnitude;
             nrm = nl > 1e-4f ? nrm / nl : -d.normalized;
             if (!victim.capital) hp = hc + nrm * hr;          // spark on the hull even with a generous hit radius
             bool shield = victim.shield > 0f;
             float dmg = arr[si].damage;
+            if (kind == ShotKind.Sanshiki)
+            {
+                // it opens on whatever it hits; against armour it does not quite half the harm of a normal shell
+                BurstSan(hp, d.normalized, dmg, team, owner);
+                if (victim.capital) { G.Battle?.Damage(victim, dmg * 0.8f, hp, false, owner); G.Fx?.Impact(hp, nrm, ShotKind.Secondary, team, shield, victim); if (byPlayer) G.Ui?.HitMark(shield ? HitKind.Shield : HitKind.Hull); }
+                return true;
+            }
             if (!victim.capital)
             {
                 if (kind == ShotKind.MainBolt && victim.isPlayer) dmg = Mathf.Min(dmg, MainBoltVsPlayerCap);
                 if (victim.isPlayer) dmg *= IncomingScale(victim);
                 hitsCraft++;
             }
-            else hitsCapital++;
-            if (dmg > 0f && G.Battle != null) G.Battle.Damage(victim, dmg, hp, false, owner);
+            else
+            {
+                hitsCapital++;
+                if (victim.subs != null && G.Battle != null) G.Battle.StrikeSub(victim, hp, d.normalized, dmg, -1, false, owner);
+            }
+            bool hand = byPlayer && (!owner.capital || kind == ShotKind.MainBolt);        // (flak and the 15 cm guns lay themselves)
+            Battle.OwnFlak = byPlayer && !hand;
+            bool died = dmg > 0f && G.Battle != null && G.Battle.Damage(victim, dmg, hp, false, owner);
+            Battle.OwnFlak = false;
             if (G.Fx != null) G.Fx.Impact(hp, nrm, kind, team, shield, victim);
+            if (hand && G.Ui != null) G.Ui.HitMark(died ? HitKind.Kill : shield ? HitKind.Shield : HitKind.Hull);
             return true;
+        }
+
+        /// <summary>The player's fire against a capital's real shape: plating, gun houses, the shield generator's dome.
+        /// 1 = hit (t = 0..1 along d, n = surface normal), 0 = clean miss, -1 = no geometry available.</summary>
+        static int FineHit(Ship c, Vector3 p0, Vector3 d, out float t, out Vector3 n)
+        {
+            t = 2f; n = Vector3.up;
+            float len = d.magnitude;
+            if (G.HullRay == null || len < 1e-4f) return -1;
+            Vector3 dn = d / len;
+            float r = G.HullRay(c, p0, dn, len, out n);
+            if (r < -1.5f) return -1;
+            if (r >= 0f) t = r / len;
+            for (int i = 0; c.turrets != null && i < c.turrets.Length; i++)
+            {
+                Turret tu = c.turrets[i];
+                float tr = tu.kind == HpKind.MainGun ? 7f + 9f * tu.size : 2.2f + 3f * tu.size;
+                Vector3 tc = c.ToWorld(tu.localPos + tu.localUp * (tr * 0.4f));
+                float q = SegT(p0, d, tc, tr);
+                if (q < t) { t = q; n = (p0 + d * q - tc) / tr; }
+            }
+            for (int i = 0; c.subs != null && i < c.subs.Length; i++)
+            {
+                Subsystem sb = c.subs[i];
+                if (sb.kind != SubKind.Shield) continue;
+                Vector3 sc = c.ToWorld(sb.localPos); float sr = WeakPoints.ModelScale(sb);
+                float q = SegT(p0, d, sc, sr);
+                if (q < t) { t = q; n = (p0 + d * q - sc) / sr; }
+            }
+            return t <= 1f ? 1 : 0;
         }
 
         void HitTorpedo(Missile m, float damage, ShotKind kind, Team team, Vector3 hp, Vector3 d)
@@ -380,19 +525,27 @@ namespace Star
 
             float sp = m.vel.magnitude;
             Vector3 dir = sp > 1e-3f ? m.vel / sp : (m.owner != null ? m.owner.Forward : Vector3.forward);
-            sp = Mathf.MoveTowards(sp, torp ? Tables.TorpedoSpeed : Tables.MissileSpeed, (torp ? TorpedoAccel : MissileAccel) * dt);
-            if (t != null && age > (torp ? TorpedoArm : MissileArm))
+            float top = m.speed > 0f ? m.speed : torp ? Tables.TorpedoSpeed : Tables.MissileSpeed;
+            sp = Mathf.MoveTowards(sp, top, (torp ? (m.speed > 0f ? 170f : TorpedoAccel) : MissileAccel) * dt);
+            if (t != null && age > (torp ? (m.speed > 0f ? 0.3f : TorpedoArm) : MissileArm))
             {
-                Vector3 aim = M.Lead(m.pos, Vector3.zero, t.pos, t.vel, Mathf.Max(sp, 1f));
+                Vector3 tp = t.pos;
+                if (m.sub >= 0)
+                {
+                    if (t.subs != null && m.sub < t.subs.Length && t.subs[m.sub].alive) tp = t.ToWorld(t.subs[m.sub].localPos);
+                    else m.sub = -1;
+                }
+                Vector3 aim = M.Lead(m.pos, Vector3.zero, tp, t.vel, Mathf.Max(sp, 1f));
                 Vector3 want = aim - m.pos;
                 float wl = want.sqrMagnitude;
-                if (wl > 1e-4f) dir = M.TurnToward(dir, want / Mathf.Sqrt(wl), (torp ? Tables.TorpedoTurnDeg : Tables.MissileTurnDeg) * dt);
+                if (wl > 1e-4f) dir = M.TurnToward(dir, want / Mathf.Sqrt(wl), (m.turnDeg > 0f ? m.turnDeg : torp ? Tables.TorpedoTurnDeg : Tables.MissileTurnDeg) * dt);
             }
             m.vel = dir * sp;
             Vector3 d = m.vel * dt;
 
             // collision: the target (small craft: sphere + proximity fuse) and any enemy capital's hull
             float bestT = 2f; Ship victim = null; Vector3 hc = default(Vector3); float hr = 0f;
+            bool mine = m.owner != null && m.owner.isPlayer && !m.owner.capital;
             if (t != null && !t.capital)
             {
                 float tt = SegT(m.pos, d, t.pos, t.radius + (torp ? 2f : MissileProximity));
@@ -403,6 +556,13 @@ namespace Star
                 Ship c = caps[k];
                 if (c.team == m.team || !c.alive) continue;
                 if (SegT(m.pos, d, c.pos, capBound[k]) > 1f) continue;
+                if (mine)
+                {
+                    float ft; Vector3 fn;
+                    int fr = FineHit(c, m.pos, d, out ft, out fn);
+                    if (fr > 0 && ft < bestT) { bestT = ft; victim = c; }
+                    if (fr >= 0) continue;
+                }
                 int e = capStart[k] + capCount[k];
                 for (int j = capStart[k]; j < e; j++)
                 {
@@ -427,8 +587,10 @@ namespace Star
                 }
                 missileHits++;
                 m.pos = hp;
-                if (dmg > 0f && G.Battle != null) G.Battle.Damage(victim, dmg, hp, torp, m.owner);
+                if (victim.capital && victim.subs != null && G.Battle != null) G.Battle.StrikeSub(victim, hp, dir, dmg, victim == t ? m.sub : -1, torp, m.owner);
+                bool died = dmg > 0f && G.Battle != null && G.Battle.Damage(victim, dmg, hp, torp, m.owner);
                 if (G.Fx != null) G.Fx.MissileImpact(hp, m.kind, shield, victim);
+                if (mine && G.Ui != null) G.Ui.HitMark(died ? HitKind.Kill : shield ? HitKind.Shield : HitKind.Hull);
                 return true;
             }
             m.pos += d;

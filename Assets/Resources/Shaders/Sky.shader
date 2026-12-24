@@ -15,11 +15,18 @@ Shader "Star/Sky"
         _StarAmt ("Star amount", Float) = 1
         _Seed ("Seed", Vector) = (0, 0, 0, 0)
         _SunSize ("Sun size", Float) = 1
+        _NebDir ("Where the clouds lie (xyz), how much of them only there (w)", Vector) = (0, 0, 1, 0)
+        _Zodi ("Sunlit dust in the plane of the planets (xyz = its pole, w = brightness)", Vector) = (0, 1, 0, 0)
         _NebFade ("Nebula fade-in", Float) = 0
         _NebSteps ("Bake steps", Float) = 20
         _Face ("Bake face", Float) = 0
         _Debug ("Debug cube check", Float) = 0
         [NoScaleOffset] _NebCube ("Baked nebula", Cube) = "black" {}
+        [NoScaleOffset] _Milky ("Milky Way panorama (celestial)", 2D) = "black" {}
+        _MilkyK ("Milky Way brightness", Float) = 0
+        _MwX ("To the panorama's axes, x", Vector) = (1,0,0,0)
+        _MwY ("y", Vector) = (0,1,0,0)
+        _MwZ ("z", Vector) = (0,0,1,0)
     }
     SubShader
     {
@@ -28,10 +35,24 @@ Shader "Star/Sky"
         #include "StarCommon.hlsl"
         CBUFFER_START(UnityPerMaterial)
             half4 _NebA, _NebB, _NebC, _BandCol;
-            float4 _BandAxis, _Seed;
+            float4 _BandAxis, _Seed, _MwX, _MwY, _MwZ, _NebDir, _Zodi;
+            float _MilkyK;
             float _NebScale, _NebAmount, _StarAmt, _SunSize, _NebFade, _NebSteps, _Face, _Debug;
         CBUFFER_END
         TEXTURECUBE(_NebCube); SAMPLER(sampler_NebCube);
+        TEXTURE2D(_Milky); SAMPLER(sampler_Milky);
+
+        // NASA's Deep Star Maps panorama of the real galaxy, turned to where this battlefield wants it
+        half3 MilkyWay(float3 d)
+        {
+            float3 m = float3(dot(_MwX.xyz, d), dot(_MwY.xyz, d), dot(_MwZ.xyz, d));
+            float2 uv = float2(atan2(m.x, m.z) * 0.15915494 + 0.5, asin(clamp(m.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+            half3 c = SAMPLE_TEXTURE2D_LOD(_Milky, sampler_Milky, uv, 0).rgb;
+            c = max(0.0, c - 0.026);
+            half l = dot(c, half3(0.3, 0.55, 0.15));
+            c = max(0.0, lerp(half3(l, l, l), c, 1.25));
+            return c * (l / (l + 0.055));                                            // (the wide pale veil round the galaxy goes, the clouds and lanes stay)
+        }
         ENDHLSL
 
         Pass
@@ -67,27 +88,33 @@ Shader "Star/Sky"
                 return lerp(c, half3(0.70, 0.82, 1.0), smoothstep(0.5, 0.95, h));
             }
 
-            half3 Stars(float3 d, float scale, float density, float size, float halo)
+            // One shell of stars, each somewhere in its own cell of the sky. They are points: whatever the magnification they stay a pixel or two wide
+            // (px = how much of the sky a pixel covers), and how bright they are follows the counts of the real sky: ten times fainter, many times more.
+            half3 Stars(float3 d, float px, float scale, float density, float dim, float bright)
             {
-                float3 p = d * scale;
-                float3 c = floor(p), f = p - c;
+                float3 c = floor(d * scale);
                 float3 h = fhash33(c + _Seed.xyz);
-                float3 sp = 0.5 + (h - 0.5) * 0.7;
-                float dist = length(f - sp);
-                float present = step(1.0 - density, fhash3(c + 3.7 + _Seed.xyz));
-                float b = fhash3(c + 9.1);
-                b = b * b * b;
-                float s = size * (0.55 + b);
-                float I = saturate(1.0 - dist / s);
-                I = I * I * (0.25 + 2.6 * b);
-                I += halo * b * exp(-dist * dist / (s * s) * 0.55) * 0.22;        // the bright ones carry a soft glow
-                return StarTint(h.x) * I * present;
+                float3 sp = normalize(c + 0.5 + (h - 0.5) * 0.8);                     // where it stands on the sphere …
+                float w = px * 1.30;
+                float3 in_ = abs(sp * scale - c - 0.5);
+                float edge = bright > 3.0 ? 0.20 : min(0.3, w * scale * 1.6);
+                float present = step(1.0 - density, fhash3(c + 3.7 + _Seed.xyz)) * step(max(in_.x, max(in_.y, in_.z)), 0.5 - edge);      // … if that is still in its cell
+                float2 u = float2(fhash3(c + 9.1), fhash3(c + 5.3));
+                float flux = min(bright, dim * pow(max(1.0 - u.x, 1e-4), -0.62));
+                float3 o = (d - sp) / w; float q = dot(o, o);
+                float I = flux * exp(-q * 1.9);
+                float in2 = saturate(1.0 - length(o) * w * scale / edge);
+                I += max(flux - 0.9, 0.0) * in2 * in2 * (0.10 * exp(-q * 0.16) + 0.012 * exp(-q * 0.018));      // the brightest spread a little in the lens
+                return StarTint(u.y) * (I * present);
             }
 
             half4 frag(Varyings i) : SV_Target
             {
                 float3 d = normalize(i.dir);
-                half4 nb = SAMPLE_TEXTURECUBE_LOD(_NebCube, sampler_NebCube, d, 0);
+                float px = max(max(length(ddx(d)), length(ddy(d))), 1e-5);
+                // in the telescope the baked picture would fall apart into its texels: there it is looked up softly, and the stars and the grain carry the detail
+                float mag = max(0.0, log2(0.00195 / px) - 0.8);
+                half4 nb = SAMPLE_TEXTURECUBE_LOD(_NebCube, sampler_NebCube, d, min(mag * 1.25, 4.5));
                 if (_Debug > 0.5) return half4(abs(nb.rgb - (d * 0.5 + 0.5)) * 8.0, 1);
                 // grain finer than the baked cube holds
                 float3 q = d * _NebScale + _Seed.xyz;
@@ -96,20 +123,42 @@ Shader "Star/Sky"
                 float T = lerp(1.0, nb.a, _NebFade);                              // what the nebula lets through
                 float lat = dot(d, normalize(_BandAxis.xyz));
                 float band = exp(-lat * lat * 16.0);
-                // stars: three fine layers, plus a sparse layer of bright ones
-                half3 st = Stars(d, 70.0, 0.20 + band * 0.25, 0.12, 0.0) * 1.6 + Stars(d, 150.0, 0.30 + band * 0.4, 0.10, 0.0) + Stars(d, 290.0, 0.42 + band * 0.5, 0.09, 0.0) * 0.55;
-                st += Stars(d, 24.0, 0.085 + band * 0.05, 0.085, 1.0) * 2.6;
+                // stars: a few bright ones, then ever more ever fainter ones; thickest along the galaxy
+                half3 st = Stars(d, px, 17.0, 0.62, 0.30, 7.0);
+                st += Stars(d, px, 53.0, 0.30 + band * 0.20, 0.085, 2.0);
+                st += Stars(d, px, 131.0, 0.26 + band * 0.42, 0.040, 0.7);
+                st += Stars(d, px, 290.0, 0.30 + band * 0.55, 0.018, 0.35) * saturate(1.6 - px * 640.0);
+                if (px < 0.0006) st += Stars(d, px, 720.0, 0.32 + band * 0.45, 0.014, 0.4) * saturate(1.7 - px * 2600.0);       // (only the telescope shows these)
                 // loose clusters
-                float cl = smoothstep(0.62, 0.9, fnoise3(d * 5.0 + _Seed.zyx));
-                st += Stars(d, 210.0, 0.75, 0.10, 0.0) * cl * 0.9;
-                col += st * _StarAmt * (0.06 + 0.94 * T * T);
-                // sun
-                float sd = dot(d, _StarSunDir.xyz);
-                float ang = acos(clamp(sd, -1.0, 1.0));
-                float r = 0.011 * _SunSize;
-                float disk = 1.0 - smoothstep(r, r * 1.12, ang);
-                float glow = exp(-ang * 38.0 / _SunSize) * 2.2 + exp(-ang * 9.0 / _SunSize) * 0.32 + exp(-ang * 2.6) * 0.07;
-                col += _StarSunCol.rgb * (disk * 30.0 + glow);
+                float cl = smoothstep(0.66, 0.9, fnoise3(d * 5.0 + _Seed.zyx));
+                if (cl > 0.01) st += Stars(d, px, 190.0, 0.55, 0.05, 1.2) * cl;
+                col += st * _StarAmt * (0.05 + 0.95 * T * T);
+
+                float3 S = _StarSunDir.xyz;
+                float3 off = d - S;
+                float ang = length(off), sd = dot(d, S);
+                // dust between the planets, lit by the sun: a faint band along their plane, brightest toward the sun
+                if (_Zodi.w > 0.0)
+                {
+                    float la = abs(dot(d, _Zodi.xyz));
+                    col += _StarSunCol.rgb * half3(1.0, 0.86, 0.70) * (_Zodi.w * exp(-la * 7.0) * (0.10 + 1.6 * exp(-ang * 2.4)) * (0.75 + 0.5 * fine));
+                }
+                // the sun: a small disc too bright to look at, a glare that falls off fast, and the six points an iris draws from it
+                float r = 0.0070 * _SunSize;
+                float disk = 1.0 - smoothstep(r * 0.90, r * 1.10 + px, ang);
+                half3 glare = half3(1.0, 1.0, 1.0) * (exp(-ang * 110.0 / _SunSize) * 3.6) + half3(1.0, 0.80, 0.56) * (exp(-ang * 30.0 / _SunSize) * 0.46) + half3(1.0, 0.70, 0.46) * (exp(-ang * 7.5) * 0.050 + exp(-ang * 2.2) * 0.010);
+                if (sd > 0.86)
+                {
+                    float2 q2 = float2(dot(off, UNITY_MATRIX_V[0].xyz), dot(off, UNITY_MATRIX_V[1].xyz));
+                    float w2 = max(0.0011 * _SunSize, px * 0.9), ray = 0.0;
+                    [unroll] for (int k = 0; k < 3; k++)
+                    {
+                        float2 ax; sincos(0.36 + k * 1.0471976, ax.y, ax.x);
+                        ray += exp(-abs(q2.x * ax.y - q2.y * ax.x) / w2) * exp(-abs(dot(q2, ax)) * 26.0 / _SunSize);
+                    }
+                    glare += half3(1.0, 0.90, 0.76) * (ray * 1.5);
+                }
+                col += _StarSunCol.rgb * (disk * 16.0 + glare);
                 return half4(col, 1);
             }
             ENDHLSL
@@ -119,6 +168,7 @@ Shader "Star/Sky"
         {
             // one cube face of the nebula; drawn by hand with GL (vertices in 0..1), outside the render pipeline
             Name "NebulaBake"
+            Tags { "LightMode" = "StarBake" }          // (a tag the render pipeline does not know: without one it would draw this pass every frame as well)
             ZWrite Off ZTest Always Cull Off Blend Off
             HLSLPROGRAM
             #pragma vertex vert
@@ -177,6 +227,7 @@ Shader "Star/Sky"
                 float3 Ls = _StarSunDir.xyz;
                 float jit = fhash3(d * 517.3);
                 float thick = saturate(_NebAmount);
+                float zone = lerp(1.0, smoothstep(-0.10, 0.80, dot(d, normalize(_NebDir.xyz)) + 0.30 * (fnoise3(d * 2.3 + _Seed.yzx) - 0.5)), _NebDir.w);
                 float T = 1.0;
                 float3 col = 0;
                 for (int k = 0; k < N; k++)
@@ -184,7 +235,7 @@ Shader "Star/Sky"
                     float depth = (k + 0.5) / N;
                     float t = 1.0 + (k + 0.5 + (jit - 0.5) * 0.7) * dt;
                     float3 q = d * (t * _NebScale) + _Seed.xyz;
-                    float pres = Presence(q), dpres = DustPresence(q);
+                    float pres = Presence(q) * zone, dpres = DustPresence(q) * lerp(1.0, zone, 0.7);
                     if (pres + dpres < 0.004) continue;
                     float3 wq = q + Warp(q) * 0.9;
                     float dens = pres > 0.003 ? GasHi(wq) * pres : 0.0;
@@ -212,11 +263,15 @@ Shader "Star/Sky"
                 }
                 col *= _NebAmount;
                 // the galactic band lies behind everything
-                float lat = dot(d, normalize(_BandAxis.xyz));
-                float band = exp(-lat * lat * 16.0);
-                float bn = ffbm3(d * _NebScale * 2.3 + _Seed.xyz + 9.4);
-                float lane = smoothstep(0.45, 0.75, ffbm3(d * _NebScale * 3.1 + _Seed.xyz + 31.0));
-                col += T * _BandCol.rgb * band * (0.05 + 0.12 * bn) * (1.0 - lane * 0.7);
+                if (_MilkyK > 0.001) col += T * MilkyWay(d) * lerp(half3(1, 1, 1), _BandCol.rgb * 1.5, 0.35) * _MilkyK;
+                else
+                {
+                    float lat = dot(d, normalize(_BandAxis.xyz));
+                    float band = exp(-lat * lat * 16.0);
+                    float bn = ffbm3(d * _NebScale * 2.3 + _Seed.xyz + 9.4);
+                    float lane = smoothstep(0.45, 0.75, ffbm3(d * _NebScale * 3.1 + _Seed.xyz + 31.0));
+                    col += T * _BandCol.rgb * band * (0.05 + 0.12 * bn) * (1.0 - lane * 0.7);
+                }
                 return half4(col, T);
             }
             ENDHLSL

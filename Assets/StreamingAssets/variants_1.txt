@@ -1,0 +1,54 @@
+Hidden/Internal-GUITexture	0	
+Hidden/Internal-GUITexture	13	
+Hidden/Internal-GUITexture	14	
+Hidden/Internal-UIRAtlasBlitCopy	0	
+Hidden/Internal-UIRAtlasBlitCopy	13	
+Hidden/Internal-UIRAtlasBlitCopy	14	
+Hidden/Internal-UIRDefault	0	
+Hidden/Internal-UIRDefault	13	
+Hidden/Internal-UIRDefault	14	
+Hidden/InternalClear	0	
+Hidden/InternalClear	13	
+Hidden/InternalClear	14	
+Hidden/Universal Render Pipeline/Bloom	0	
+Hidden/Universal Render Pipeline/Bloom	13	
+Hidden/Universal Render Pipeline/Bloom	14	
+Hidden/Universal Render Pipeline/CopyDepth	0	_DEPTH_MSAA_2
+Hidden/Universal Render Pipeline/CopyDepth	13	_DEPTH_MSAA_2
+Hidden/Universal Render Pipeline/CopyDepth	14	_DEPTH_MSAA_2
+Hidden/Universal Render Pipeline/LutBuilderLdr	0	
+Hidden/Universal Render Pipeline/LutBuilderLdr	13	
+Hidden/Universal Render Pipeline/LutBuilderLdr	14	
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	0	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	13	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	14	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/UberPost	0	_BLOOM_LQ _CHROMATIC_ABERRATION _DISTORTION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Hidden/Universal Render Pipeline/UberPost	0	_BLOOM_LQ _CHROMATIC_ABERRATION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Hidden/Universal Render Pipeline/UberPost	13	_BLOOM_LQ _CHROMATIC_ABERRATION _DISTORTION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Hidden/Universal Render Pipeline/UberPost	13	_BLOOM_LQ _CHROMATIC_ABERRATION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Hidden/Universal Render Pipeline/UberPost	14	_BLOOM_LQ _CHROMATIC_ABERRATION _DISTORTION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Hidden/Universal Render Pipeline/UberPost	14	_BLOOM_LQ _CHROMATIC_ABERRATION _DITHERING _FILM_GRAIN _TONEMAP_ACES
+Star/Bolt	13	INSTANCING_ON
+Star/Curtain	13	
+Star/Glass	13	
+Star/Glow	13	
+Star/Holo	13	INSTANCING_ON
+Star/Hull	13	INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS
+Star/Hull	13	INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+Star/Hull	13	STAR_SPLIT _CLUSTER_LIGHT_LOOP
+Star/Hull	13	STAR_SPLIT _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS
+Star/Hull	13	STAR_SPLIT _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+Star/Hull	13	_CLUSTER_LIGHT_LOOP
+Star/Hull	13	_CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS
+Star/Hull	13	_CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+Star/Mirror	13	
+Star/Mouth	13	
+Star/Particle	13	
+Star/Planet	13	
+Star/Rock	13	
+Star/Rock	13	INSTANCING_ON
+Star/Shield	13	
+Star/Sight	13	
+Star/Silhouette	13	
+Star/Sky	13	
+Star/Trail	13	

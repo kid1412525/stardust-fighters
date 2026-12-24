@@ -4,6 +4,8 @@ import sys, os, math
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from starkit import *
+from fitout import fit_out
+from stern import *
 
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 OUT = os.path.join(ROOT, 'Assets', 'Resources', 'Models')
@@ -47,11 +49,10 @@ def yamato():
     k = S.k
     sts = stations(263, 38.9, 8.6, 13.5, n=24, entry=0.43, run=0.24, stern_w=0.46, sheer_bow=0.46, sheer_stern=0.0,
                    dip=(0.25, 0.13, 0.09), flare=0.44, keel_w=0.40, cut_bow=0.38, cut_stern=0.66, stern_keel_w=0.62)
+    sts = round_stern(sts, 249.0, 0.55, keel_end=-1.2)
     S.hull(sts, P['deck'], rake=9.0, forefoot=10.0)
-    S.std_marks()
+    S.std_marks(sheer=1.0, tail=(251.0, 254.0, 257.0, 259.6, 261.4, 262.6))
     d = S.deck
-    S.boxr(47, 0, d(47), (16, 0.8, 1.6), col=P['hull2'])
-    S.boxr(22, 3.2, d(22), (1.4, 5, 0.9), col=P['dark'], mirror=True, kind='dark')
     # main battery
     S.gun('MainGun', 'B_Triple', 69.5, arc=148, size=1.0, barb=(6.9, 1.6), rise=1.6)
     S.gun('MainGun', 'B_Triple', 88.0, arc=148, size=1.0, barb=(6.9, 5.6), rise=5.6)
@@ -69,9 +70,8 @@ def yamato():
     t = S.house(111.8, 122.2, 3.7, t, 3.6, nose=2.2, tail=2.0, top=(1.10, 1.04), col=P['hull2'])
     t = S.house(113.0, 121.0, 3.0, t, 2.8, nose=1.8, tail=1.6, top=(0.86, 0.9))
     top = t
-    S.boxr(117.0, 0, top, (31.0, 2.0, 1.8), col=P['hull2'])
-    S.boxr(117.0, 15.5, top - 0.4 * k, (1.2, 3.4, 2.8), col=P['dark'], mirror=True, kind='dark')
-    S.boxr(117.0, 9.0, top + 1.8 * k, (5.6, 0.5, 3.6), col=P['steel'], mirror=True, kind='dark')
+    S.rangefinder(117.0, top, 8.4, 0.95)
+    S.radar(117.0, 5.4, top + 2.0 * k, 4.4, 3.2)
     S.hullp.append(cyl('Director', 2.3 * k, 2.6 * k, segs=10, loc=(0, S.Y(117.0), top + 1.8 * k), col=P['sup']))
     S.mast(118.5, top + 4.0 * k, 7.0, spread=0, yard=4.0, legs=1)
     S.funnel(137.5, z2 - 0.5 * k, 17.0, 4.4, 7.4, rake=24, cap=0.16)
@@ -79,12 +79,12 @@ def yamato():
     for s in (129.5, 147.5):
         S.boxr(s, 6.2, z2, (2.6, 2.6, 6.5), col=P['hull2'], mirror=True)
         for sg in (-1, 1):
-            S.lightp.append(ico('Search', r=1.25 * k, sub=1, loc=(sg * 6.2 * k, S.Y(s), z2 + 7.4 * k), col=P['glow2'], emit=1.0, jit=0))
+            S.lightp.append(ico('Search', r=0.5 * k, sub=2, loc=(sg * 6.2 * k, S.Y(s), z2 + 8.2 * k), col=P['glow2'], emit=1.0, jit=0))
+        S.lamps.append((s, 6.2, z2 + 6.5 * k))
     S.mast(151.5, z2, 22.0, spread=3.0, yard=6.0, lean=6.0)
     a = S.house(154.0, 164.0, 4.8, z2, 5.0, nose=2, tail=2, top=(0.85, 0.9))
     a = S.house(155.5, 162.5, 3.6, a, 4.2, nose=1.5, tail=1.5, top=(0.9, 0.92))
-    S.boxr(159.0, 0, a, (17.0, 1.6, 1.5), col=P['hull2'])
-    S.boxr(159.0, 8.5, a - 0.3 * k, (1.0, 2.8, 2.2), col=P['dark'], mirror=True, kind='dark')
+    S.rangefinder(159.0, a, 5.6, 0.72)
     for s in (116.0, 130.0, 144.0):
         S.boxr(s, 13.6, zb, (7.5, 9.5, 4.6), col=P['hull2'], mirror=True)
     aa_row(S, 'B_AA', (116.0, 130.0, 144.0), 13.6, size=1.6, scale=1.45, z=zb + 4.6 * k)
@@ -92,9 +92,6 @@ def yamato():
     aa_row(S, 'B_AA', (58.0, 200.0, 226.0), 9.0, size=1.0, scale=0.95)
     aa_row(S, 'B_AA', (36.0, 246.0), 0.0, size=1.0, scale=0.95)
     S.house(196.0, 214.0, 9.0, d(205), 2.6, nose=2, tail=4, top=(0.9, 0.96), col=P['hull2'])
-    for sg in (-1, 1):
-        S.darkp.append(box('Catapult', (2.2 * k, 19.0 * k, 1.4 * k), loc=(sg * 10.5 * k, S.Y(243.0), d(243) + 0.7 * k), rot=(0, 0, sg * 14), col=P['steel']))
-    S.darkp.append(sweep('Crane', [(0, S.Y(257.0), d(257)), (0, S.Y(256.0), d(257) + 8 * k), (0, S.Y(243.0), d(257) + 13.5 * k)], [0.6 * k, 0.5 * k, 0.3 * k], segs=4, col=P['steel']))
     S.hangar(229.0, S.at(229.0)[2] * 0.985 / k, 3.2 * k, (1.0, -0.35, 0.12), w=11.0, h=3.6)
     # space fittings
     kz = S.keel
@@ -105,14 +102,7 @@ def yamato():
     S.lightp.append(box('KeelLight', (1.2 * k, 16 * k, 0.5 * k), loc=(0, S.Y(132.0), g - 0.2 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'B_AA', (70.0, 150.0, 200.0), 5.0, up=-1, size=1.0, scale=0.95)
     aa_row(S, 'B_AA', (104.0, 186.0), 16.2, size=1.0, scale=0.95, tilt=118, z=-2.2 * k)
-    zs = S.keel(263)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(232.0), S.Y(262.0), 12.5 * k, nose=10 * k, nw=0.55), zs * 1.02, 1.5 * k, top=(0.92, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(5.3, -5.0, 3.5, mirror=True)
-    S.nozzle(12.6, -1.6, 2.5, s=258.0, mirror=True)
-    for sg in (-1, 1):
-        S.hullp.append(tube_y('Nacelle', S.Y(222.0), S.Y(257.0), 1.6 * k, 3.0 * k, x=sg * 12.6 * k, z=-1.6 * k, segs=10, col=P['hull2']))
-    S.fin([(232, -1.2 * k), (262, -1.2 * k), (266, -2.6 * k), (240, -2.6 * k)], x=13.0, thick=1.0, mirror=True, lean=-72)
-    S.fin([(216, zs + 1 * k), (258, zs + 1 * k), (263, zs - 10 * k), (250, zs - 10 * k)], thick=1.4, col=P['low'])
+    yamato_stern(S)
     S.lightp.append(box('BowLight', (0.5 * k, 0.5 * k, 2.2 * k), loc=(0, S.Y(0) - 8.6 * k, d(0) - 1.6 * k), col=P['glow2'], emit=1.0, jit=0))
     S.sphere(117, d(117) + 16 * k, 13)
     S.sphere(140, d(140) + 9 * k, 11)
@@ -126,8 +116,9 @@ def takao():
     k = S.k
     sts = stations(204, 21.8, 5.6, 9.0, n=22, entry=0.42, run=0.26, stern_w=0.42, sheer_bow=0.62, sheer_stern=0.10,
                    dip=(0.30, 0.10, 0.10), flare=0.46, keel_w=0.42, cut_bow=0.36, cut_stern=0.66, stern_keel_w=0.6)
+    sts = round_stern(sts, 193.0, 0.57, keel_end=-0.8)
     S.hull(sts, P['lino'], rake=6.5, forefoot=7.0)
-    S.std_marks(belt=(0.32, 0.74))
+    S.std_marks(belt=(0.32, 0.74), sheer=1.0, tail=(194.6, 197.2, 199.8, 201.8, 203.2, 203.9))
     d = S.deck
     tw = dict(size=0.5, arc=146)
     S.gun('MainGun', 'B_Twin', 35.0, barb=(4.2, 1.2), rise=1.2, **tw)
@@ -166,13 +157,7 @@ def takao():
     g = S.house(96.0, 126.0, 4.2, kz(110), 2.8, nose=6, tail=5, top=(0.78, 0.9), down=True)
     S.lightp.append(box('KeelLight', (0.9 * k, 12 * k, 0.4 * k), loc=(0, S.Y(111.0), g - 0.15 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'B_AA', (52.0, 150.0), 3.0, up=-1, size=1.0, scale=0.9)
-    zs = S.keel(204)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(180.0), S.Y(203.0), 7.6 * k, nose=8 * k, nw=0.55), zs * 1.02, 1.0 * k, top=(0.92, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(3.4, -3.2, 2.5, mirror=True)
-    S.nozzle(8.0, -1.0, 1.7, s=200.0, mirror=True)
-    for sg in (-1, 1):
-        S.hullp.append(tube_y('Nacelle', S.Y(172.0), S.Y(199.0), 1.0 * k, 2.0 * k, x=sg * 8.0 * k, z=-1.0 * k, segs=10, col=P['hull2']))
-    S.fin([(168, zs + 1 * k), (200, zs + 1 * k), (204, zs - 7 * k), (194, zs - 7 * k)], thick=1.0, col=P['low'])
+    takao_stern(S)
     S.lightp.append(box('BowLight', (0.4 * k, 0.4 * k, 1.8 * k), loc=(0, S.Y(0) - 6.3 * k, d(0) - 1.4 * k), col=P['glow2'], emit=1.0, jit=0))
     S.sphere(75, d(75) + 12 * k, 9)
     return S
@@ -185,8 +170,9 @@ def kagero():
     k = S.k
     sts = stations(118.5, 11.8, 3.5, 5.6, n=20, entry=0.42, run=0.28, stern_w=0.48, sheer_bow=0.95, sheer_stern=0.0,
                    flare=0.46, keel_w=0.44, cut_bow=0.36, cut_stern=0.66, stern_keel_w=0.6)
+    sts = round_stern(sts, 111.5, 0.59, keel_end=-0.5)
     S.hull(sts, P['lino'], rake=4.4, forefoot=4.5)
-    S.std_marks(belt=None, ports=(0.10, 0.86))
+    S.std_marks(belt=None, ports=(0.10, 0.86), sheer=1.0, tail=(112.4, 114.6, 116.4, 117.6, 118.3))
     d = S.deck
     tw = dict(size=0.3, arc=150, scale=0.60)
     S.gun('MainGun', 'B_Twin', 17.5, barb=(2.4, 0.8), rise=0.8, **tw)
@@ -212,10 +198,7 @@ def kagero():
     g = S.house(50.0, 70.0, 2.3, kz(60), 1.7, nose=4, tail=3, top=(0.75, 0.9), down=True)
     S.lightp.append(box('KeelLight', (0.5 * k, 7 * k, 0.3 * k), loc=(0, S.Y(60.0), g - 0.1 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'B_AA', (34.0, 88.0), 0.0, up=-1, size=1.0, scale=0.6)
-    zs = S.keel(118.5)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(104.0), S.Y(118.0), 4.3 * k, nose=5 * k, nw=0.55), zs * 1.02, 0.6 * k, top=(0.92, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(2.2, -2.1, 1.75, mirror=True)
-    S.fin([(98, zs + 0.6 * k), (116, zs + 0.6 * k), (118.5, zs - 4.4 * k), (112, zs - 4.4 * k)], thick=0.7, col=P['low'])
+    kagero_stern(S)
     S.lightp.append(box('BowLight', (0.3 * k, 0.3 * k, 1.2 * k), loc=(0, S.Y(0) - 4.3 * k, d(0) - 1.0 * k), col=P['glow2'], emit=1.0, jit=0))
     return S
 
@@ -238,8 +221,9 @@ def fletcher():
     k = S.k
     sts = stations(114.8, 12.4, 4.3, 5.6, n=20, entry=0.40, run=0.30, stern_w=0.52, sheer_bow=0.50, sheer_stern=0.0,
                    flare=0.40, keel_w=0.46, cut_bow=0.40, cut_stern=0.66, stern_keel_w=0.62)
+    sts = round_stern(sts, 108.5, 0.68, p=2.8, keel_end=-0.5)
     S.hull(sts, P['lino'], rake=3.6, forefoot=3.0)
-    S.std_marks(belt=None, ports=(0.10, 0.86))
+    S.std_marks(belt=None, ports=(0.10, 0.86), sheer=1.0, tail=(109.2, 111.4, 113.2, 114.2, 114.7))
     stripes(S, [(40, 3.0, 7.0)], P['accent'], '#d8d8d8')
     d = S.deck
     sg1 = dict(size=0.3, arc=150)
@@ -269,10 +253,7 @@ def fletcher():
     g = S.house(48.0, 70.0, 2.6, kz(60), 1.8, nose=3, tail=3, top=(0.7, 0.9), down=True)
     S.lightp.append(box('KeelLight', (0.5 * k, 7 * k, 0.3 * k), loc=(0, S.Y(59.0), g - 0.1 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'R_AA', (32.0, 86.0), 0.0, up=-1, size=1.0, scale=0.6)
-    zs = S.keel(114.8)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(100.0), S.Y(114.4), 4.7 * k, nose=5 * k, nw=0.6), zs * 1.02, 1.0 * k, top=(0.94, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(2.4, -2.0, 1.8, mirror=True)
-    S.fin([(96, zs + 0.6 * k), (113, zs + 0.6 * k), (114.8, zs - 3.6 * k), (106, zs - 3.6 * k)], x=2.4, thick=0.6, col=P['low'], mirror=True, lean=-18)
+    fletcher_stern(S)
     return S
 
 
@@ -283,8 +264,9 @@ def hipper():
     k = S.k
     sts = stations(205, 22.0, 6.6, 9.2, n=22, entry=0.40, run=0.26, stern_w=0.46, sheer_bow=0.42, sheer_stern=0.0,
                    flare=0.50, keel_w=0.44, cut_bow=0.42, cut_stern=0.68, stern_keel_w=0.62)
+    sts = round_stern(sts, 194.0, 0.64, keel_end=-0.8)
     S.hull(sts, P['deck'], rake=11.0, forefoot=4.0)
-    S.std_marks(belt=(0.30, 0.76))
+    S.std_marks(belt=(0.30, 0.76), sheer=1.0, tail=(195.4, 198.2, 201.0, 203.0, 204.3, 204.9))
     stripes(S, [(60, 5.0, 12.0), (150, 5.0, -12.0)], P['accent'], '#d8d8d8')
     d = S.deck
     tw = dict(size=0.5, arc=146, scale=0.60)
@@ -319,11 +301,7 @@ def hipper():
     g = S.house(98.0, 128.0, 4.4, kz(112), 3.0, nose=4, tail=4, top=(0.7, 0.9), down=True)
     S.lightp.append(box('KeelLight', (0.9 * k, 12 * k, 0.4 * k), loc=(0, S.Y(113.0), g - 0.15 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'R_AA', (54.0, 152.0), 3.0, up=-1, size=1.0, scale=0.9)
-    zs = S.keel(205)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(180.0), S.Y(204.4), 8.0 * k, nose=8 * k, nw=0.6), zs * 1.02, 1.6 * k, top=(0.94, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(0.0, -3.6, 2.5)
-    S.nozzle(5.4, -2.6, 2.1, mirror=True)
-    S.fin([(170, zs + 1 * k), (201, zs + 1 * k), (205, zs - 6.5 * k), (190, zs - 6.5 * k)], x=4.6, thick=0.9, col=P['low'], mirror=True, lean=-20)
+    hipper_stern(S)
     S.sphere(76, d(76) + 12 * k, 9)
     return S
 
@@ -335,11 +313,11 @@ def bismarck(name='R_Battleship', cls='Battleship'):
     k = S.k
     sts = stations(251, 36.0, 8.4, 13.5, n=24, entry=0.40, run=0.25, stern_w=0.50, sheer_bow=0.40, sheer_stern=0.0,
                    flare=0.48, keel_w=0.42, cut_bow=0.42, cut_stern=0.68, stern_keel_w=0.64)
+    sts = round_stern(sts, 238.0, 0.64, keel_end=-1.0)
     S.hull(sts, P['deck'], rake=12.0, forefoot=4.0)
-    S.std_marks()
+    S.std_marks(sheer=1.0, tail=(239.4, 242.6, 245.6, 248.0, 249.8, 250.8))
     stripes(S, [(52, 6.0, 15.0), (70, 6.0, 15.0), (178, 6.0, -15.0), (196, 6.0, -15.0)], P['accent'], '#dcdcdc')
     d = S.deck
-    S.boxr(40, 0, d(40), (15, 0.8, 1.5), col=P['hull2'])
     tw = dict(size=0.9, arc=146)
     S.gun('MainGun', 'R_Twin', 58.0, barb=(6.4, 1.8), rise=1.8, **tw)
     S.gun('MainGun', 'R_Twin', 76.5, barb=(6.4, 6.0), rise=6.0, **tw)
@@ -365,7 +343,8 @@ def bismarck(name='R_Battleship', cls='Battleship'):
     S.house(115.0, 133.0, 7.0, z2, 4.4, nose=2, tail=2, top=(0.84, 0.94), col=P['hull2'], emit=0)
     for s in (118.0, 130.0):
         for sg in (-1, 1):
-            S.lightp.append(ico('Search', r=1.2 * k, sub=1, loc=(sg * 6.6 * k, S.Y(s), z2 + 5.4 * k), col=P['glow2'], emit=1.0, jit=0))
+            S.lightp.append(ico('Search', r=0.5 * k, sub=2, loc=(sg * 6.6 * k, S.Y(s), z2 + 6.2 * k), col=P['glow2'], emit=1.0, jit=0))
+        S.lamps.append((s, 6.6, z2 + 4.5 * k))
     S.darkp.append(box('Catapult', (33.0 * k, 2.2 * k, 1.3 * k), loc=(0, S.Y(137.5), z1 + 0.65 * k), col=P['steel']))
     S.mast(141.0, z2, 24.0, spread=0, yard=5.0, legs=1)
     S.house(141.0, 152.0, 6.2, z2, 4.6, nose=0, tail=2, top=(0.94, 0.96))                  # aft hangar
@@ -384,11 +363,7 @@ def bismarck(name='R_Battleship', cls='Battleship'):
     S.lightp.append(box('KeelLight', (1.2 * k, 16 * k, 0.5 * k), loc=(0, S.Y(128.0), g - 0.2 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'R_AA', (64.0, 152.0, 196.0), 5.0, up=-1, size=1.0, scale=0.95)
     aa_row(S, 'R_AA', (100.0, 182.0), 15.2, size=1.0, scale=0.95, tilt=118, z=-2.2 * k)
-    zs = S.keel(251)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(220.0), S.Y(250.4), 13.0 * k, nose=10 * k, nw=0.6), zs * 1.02, 2.0 * k, top=(0.94, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(0.0, -5.6, 3.6)
-    S.nozzle(8.2, -4.0, 3.3, mirror=True)
-    S.fin([(206, zs + 1 * k), (246, zs + 1 * k), (251, zs - 9 * k), (232, zs - 9 * k)], x=6.0, thick=1.2, col=P['low'], mirror=True, lean=-22)
+    bismarck_stern(S)
     S.sphere(103, d(103) + 15 * k, 13)
     S.sphere(128, d(128) + 9 * k, 11)
     return S
@@ -401,11 +376,11 @@ def dreadnought():
     k = S.k
     sts = stations(345, 52.0, 10.5, 18.0, n=26, entry=0.38, run=0.24, stern_w=0.56, sheer_bow=0.36, sheer_stern=0.0,
                    flare=0.40, keel_w=0.48, cut_bow=0.62, cut_stern=0.72, stern_keel_w=0.66, full=0.9)
+    sts = round_stern(sts, 327.0, 0.68, p=2.7, keel_end=-1.2)
     S.hull(sts, P['lino'], rake=10.0, forefoot=-22.0)          # ram prow: the keel runs ahead of the deck
-    S.std_marks(belt=(0.24, 0.80))
+    S.std_marks(belt=(0.24, 0.80), sheer=1.0, tail=(329.0, 332.6, 336.4, 339.8, 342.4, 344.0, 344.8))
     stripes(S, [(64, 7.0, 18.0), (84, 7.0, 18.0), (104, 7.0, 18.0), (236, 7.0, -18.0), (256, 7.0, -18.0), (276, 7.0, -18.0)], P['accent'], '#101114')
     d = S.deck
-    S.boxr(50, 0, d(50), (20, 1.0, 2.0), col=P['hull2'])
     tw = dict(size=1.2, arc=146, scale=1.12)
     S.gun('MainGun', 'R_Triple', 76.0, barb=(8.2, 2.0), rise=2.0, **tw)
     S.gun('MainGun', 'R_Triple', 99.0, barb=(8.2, 7.2), rise=7.2, **tw)
@@ -459,13 +434,7 @@ def dreadnought():
     S.lightp.append(box('KeelLight', (1.4 * k, 16 * k, 0.5 * k), loc=(0, S.Y(204.0), g - 0.2 * k), col=P['glow'], emit=1.0, jit=0))
     aa_row(S, 'R_AA', (80.0, 140.0, 206.0, 268.0), 8.0, up=-1, size=1.0, scale=1.05)
     aa_row(S, 'R_AA', (130.0, 172.0, 214.0), 23.0, size=1.0, scale=1.05, tilt=118, z=-3.0 * k)
-    zs = S.keel(345)
-    S.hullp.append(prism('EngineBlock', plan(S.Y(300.0), S.Y(344.4), 19.0 * k, nose=14 * k, nw=0.6), zs * 1.02, 2.4 * k, top=(0.94, 0.98), col=P['hull2'], jit=0.05))
-    S.nozzle(0.0, -7.6, 4.8)
-    S.nozzle(11.0, -9.4, 3.4, mirror=True)
-    S.nozzle(11.5, -2.6, 3.4, mirror=True)
-    S.fin([(282, zs + 1 * k), (338, zs + 1 * k), (345, zs - 14 * k), (318, zs - 14 * k)], x=9.0, thick=1.6, col=P['low'], mirror=True, lean=-26)
-    S.fin([(292, 2.0 * k), (336, 2.0 * k), (345, 20 * k), (326, 20 * k)], x=19.0, thick=1.4, col=P['hull2'], mirror=True, lean=24)
+    dreadnought_stern(S)
     S.sphere(136, d(136) + 20 * k, 15)
     S.sphere(173, d(173) + 12 * k, 14)
     S.sphere(209, d(209) + 14 * k, 12)
@@ -483,9 +452,47 @@ for fn in SHIPS:
     if ONLY and nm not in ONLY:
         continue
     S = fn()
+    small = S.cls == 'Frigate'
+    det = fit_out(S, small)
+    for o in det:
+        o.name = o.name + '_D'
     parts = S.parts()
+    if EXPORT and 'hullonly' not in ARGS:
+        for o in det:
+            autosmooth(o, 40)
+        bake_ao(det, strength=0.60, dist=S.k * 2.2, ground=False, samples=16, around=parts)
+        export_model(S.name + '_D', det, OUT, ao=False, smooth_deg=40)
+    if 'sternonly' in ARGS:
+        k_ = S.k
+        for tag, view, tgt, f in (('s1', (0.62, 0.80, 0.36), (0, S.Y(S.real * 0.955), 0), 3.4), ('s2', (1.0, 0.10, 0.10), (0, S.Y(S.real * 0.93), 0), 3.6), ('s3', (0.10, 1.0, 0.16), (0, S.Y(S.real), -2 * k_), 5.2),
+                                  ('s4', (0.55, 0.80, -0.42), (0, S.Y(S.real * 0.95), -3 * k_), 3.6), ('s5', (0.25, 0.42, 1.0), (0, S.Y(S.real * 0.945), 0), 3.6)):
+            tur = place_turrets(S, LIB)
+            beauty(os.path.join(PREV, S.name + '_' + tag + '.png'), parts + det + tur, view=view, res=(1700, 950), bg=(0.05, 0.06, 0.09), fit=f, target=tgt)
+            for o in tur:
+                bpy.data.objects.remove(o)
+        for o in parts + det:
+            o.hide_render = True
+        print('[stern] %s tris=%d detail=%d' % (S.name, tris(parts), tris(det)))
+        continue
+    if 'bayonly' in ARGS:
+        for n_, hp in enumerate([h for h in S.hps if h[0] == 'Hangar' and h[1].x > 0]):
+            for tag, view, f in (('h1', (1.0, 0.45, 0.10), 7.5), ('h2', (0.62, -0.80, 0.25), 7.5), ('h3', (0.55, 0.85, -0.35), 6.0)):
+                beauty(os.path.join(PREV, '%s_%s_%d.png' % (S.name, tag, n_)), parts + det, view=view, res=(1200, 760), bg=(0.05, 0.06, 0.09), fit=f, target=tuple(hp[1]))
+        for o in parts + det:
+            o.hide_render = True
+        continue
+    if 'detailonly' in ARGS:
+        for tag, view, tgt, f in (('d1', (0.45, -0.62, 0.40), (0, S.Y(S.real * 0.10), S.deck(S.real * 0.1)), 4.2), ('d2', (0.8, -0.35, 0.42), (0, S.Y(S.real * 0.46), S.deck(S.real * 0.46) + 12 * S.k), 3.6), ('d3', (1.0, 0.25, 0.10), (S.at(S.real * 0.12)[0], S.Y(S.real * 0.12), 0), 4.5)):
+            tur = place_turrets(S, LIB)
+            beauty(os.path.join(PREV, S.name + '_' + tag + '.png'), parts + det + tur, view=view, res=(1700, 950), bg=(0.05, 0.06, 0.09), fit=f, target=tgt)
+            for o in tur:
+                bpy.data.objects.remove(o)
+        for o in parts + det:
+            o.hide_render = True
+        print('[fit] %s detail tris=%d' % (S.name, tris(det)))
+        continue
     if EXPORT:
-        export_model(S.name, parts, OUT, ao_strength=0.62, ao_dist=S.L * 0.035, ao_ground=False, ao_samples=24)
+        export_model(S.name, parts, OUT, ao_strength=0.80, ao_dist=S.L * 0.035, ao_ground=False, ao_samples=24)
         order = {'MainGun': 0, 'Turret': 1, 'Hangar': 2, 'Engine': 3}
         hps = sorted(S.hps, key=lambda h: order[h[0]])
         rad = max((c.length + r) for c, r in S.spheres)

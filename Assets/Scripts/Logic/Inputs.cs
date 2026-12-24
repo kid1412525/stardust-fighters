@@ -19,7 +19,7 @@ namespace Star
         const float StickDead = 0.18f;
         const float StickLookDegPerSec = 150f;
         const float TriggerPress = 0.35f;
-        bool rtWasDown, ltWasDown;
+        bool rtWasDown, ltWasDown, hadPad;
 
         public void Tick()
         {
@@ -43,6 +43,12 @@ namespace Star
                 s.switchMode |= Pressed(kb.fKey);
                 s.targetNext |= Pressed(kb.rKey);
                 s.pause |= Pressed(kb.escapeKey);
+                s.viewToggle |= Pressed(kb[Key.V]);
+                s.shellToggle |= Pressed(kb[Key.Q]);
+                s.orderHeld |= Down(kb[Key.E]);
+                s.aimToggle |= Pressed(kb[Key.T]);
+                s.fightToggle |= Pressed(kb[Key.G]);
+                if (Down(kb[Key.E])) for (int i = 0; i < 8; i++) if (Pressed(kb[Key.Digit1 + i])) s.digit = i + 1;
                 if (Pressed(kb[Key.Digit1])) s.launchSquad = 1;
                 else if (Pressed(kb[Key.Digit2])) s.launchSquad = 2;
                 else if (Pressed(kb[Key.Digit3])) s.launchSquad = 3;
@@ -55,11 +61,17 @@ namespace Star
                 s.look += new Vector2(d.x, d.y * inv) * (MouseDegPerCount * sens);
                 s.fire |= Down(mouse.leftButton);
                 s.altFire |= Pressed(mouse.rightButton);
+                s.altHeld |= Down(mouse.rightButton);
+                // one wheel notch = 1, whether the platform reports 1 or 120 for it
                 Vector2 sc = mouse.scroll != null ? mouse.scroll.ReadValue() : Vector2.zero;
-                s.zoom += Mathf.Clamp(sc.y * 0.01f, -1.5f, 1.5f);
+                float notch = Mathf.Abs(sc.y) > 15f ? sc.y / 120f : sc.y;
+                s.zoom += Mathf.Clamp(notch, -2f, 2f);
             }
 
             Gamepad pad = Gamepad.current;
+            if (pad == null && hadPad && Prompt.WasPad) Game.I?.PadLost();
+            hadPad = pad != null;
+            Prompt.WasPad = Prompt.Pad;
             if (pad != null)
             {
                 Vector2 ls = Dead(pad.leftStick != null ? pad.leftStick.ReadValue() : Vector2.zero);
@@ -71,13 +83,27 @@ namespace Star
                 bool rt = pad.rightTrigger != null && pad.rightTrigger.ReadValue() > TriggerPress;
                 bool lt = pad.leftTrigger != null && pad.leftTrigger.ReadValue() > TriggerPress;
                 s.fire |= rt;
-                s.altFire |= (lt && !ltWasDown) || Pressed(pad.rightShoulder);
+                bool deck = G.W.mode == PlayerMode.Command;           // the shoulder buttons: on the bridge the two ways of fighting, in flight burner and missile
+                s.altFire |= (lt && !ltWasDown) || (!deck && Pressed(pad.rightShoulder));
+                s.aimToggle |= deck && Pressed(pad.leftShoulder);
+                s.fightToggle |= deck && Pressed(pad.rightShoulder);
+                s.altHeld |= lt;
+                s.viewToggle |= Pressed(pad.rightStickButton);
+                s.shellToggle |= Pressed(pad.leftStickButton);
+                s.orderHeld |= Down(pad.selectButton);
                 rtWasDown = rt; ltWasDown = lt;
                 s.boost |= Down(pad.leftShoulder);
                 s.dodge |= Pressed(pad.buttonSouth);
                 s.switchMode |= Pressed(pad.buttonNorth);
                 s.targetNext |= Pressed(pad.buttonEast);
-                if (Pressed(pad.buttonWest)) s.launchSquad = s.launchSquad != 0 ? s.launchSquad : 1;
+                // the cross: squadrons left, up, right, down the distance of the outside view; with the telescope up it turns the magnification instead
+                if (lt)
+                {
+                    if (Pressed(pad.dpad.up)) s.zoom += 1f;
+                    if (Pressed(pad.dpad.down)) s.zoom -= 1f;
+                }
+                else s.zoomStep |= Pressed(pad.dpad.down);
+                if (!lt && s.launchSquad == 0) s.launchSquad = Pressed(pad.buttonWest) || Pressed(pad.dpad.left) ? 1 : Pressed(pad.dpad.up) ? 2 : Pressed(pad.dpad.right) ? 3 : 0;
                 s.pause |= Pressed(pad.startButton);
             }
 

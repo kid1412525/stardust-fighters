@@ -79,13 +79,15 @@ namespace Star
         }
     }
 
-    /// <summary>Materials by part tag: 0 hull, 1 dark metal, 2 lights, 3 glass.</summary>
+    /// <summary>Materials by part tag: 0 hull, 1 dark metal, 2 lights, 3 glass (4, rails and wires, is the same for everybody: Mats.Wire).</summary>
     public struct MatSet
     {
         public Material hull, dark, glow, glass;
         public MatSet(Material h, Material d, Material g, Material gl) { hull = h; dark = d; glow = g; glass = gl; }
         public static MatSet Small(int team) { return new MatSet(Mats.HullSmall[team], Mats.Dark[team], Mats.GlowPart[team], Mats.Glass[team]); }
-        public static MatSet Craft(int team) { return new MatSet(Mats.Craft[team], Mats.CraftDark[team], Mats.GlowPart[team], Mats.Glass[team]); }
+        public static MatSet Craft(string model, int team) { return new MatSet(Mats.CraftPaint(model, team), Mats.CraftDark[team], Mats.GlowPart[team], Mats.Canopy[team]); }
+        /// <summary>The light copy for the distance: nobody inside, dark glass.</summary>
+        public static MatSet CraftFar(string model, int team) { return new MatSet(Mats.CraftPaint(model, team), Mats.CraftDark[team], Mats.GlowPart[team], Mats.Glass[team]); }
     }
 
     public class ModelInst
@@ -108,22 +110,92 @@ namespace Star
             if (cache.TryGetValue(path, out d)) return d;
             var ta = Resources.Load<TextAsset>("Models/" + path);
             if (ta == null) { Debug.LogWarning("[Star] model missing: " + path); cache[path] = null; return null; }
-            try { d = Parse(ta.bytes, path); }
+            try { d = Parse(ta.bytes, path); if (began) Debug.Log("[Star] model read on the spot: " + path); }
             catch (System.Exception e) { Debug.LogError("[Star] model parse failed: " + path + " " + e.Message); d = null; }
             cache[path] = d;
             return d;
         }
 
+        // ── read ahead: the numbers on a worker thread, the meshes one a frame, so that no ship has to be read when she comes near ──
+        static readonly Queue<string> ahead = new Queue<string>();
+        static ResourceRequest req; static string reqName; static System.Threading.Tasks.Task<Raw> reading; static Raw raw; static ModelData made; static int madeN; static Vector3[] madeW;
+        static bool began;
+        public static void Ahead()
+        {
+            foreach (ShipClass c in System.Enum.GetValues(typeof(ShipClass)))
+                for (int t = 0; t < 2; t++)
+                {
+                    string m = Layouts.Model((Team)t, c);
+                    bool small = c < ShipClass.Frigate;
+                    ahead.Enqueue(m); ahead.Enqueue(m + (small ? "_L" : "_D"));
+                }
+            foreach (string s in new[] { "B_Missile", "R_Missile", "B_Torpedo", "R_Torpedo", "R_ShieldGen" }) ahead.Enqueue(s);
+            began = true;
+        }
+        public static void Tick()
+        {
+            if (raw != null)
+            {
+                if (cache.ContainsKey(reqName)) { raw = null; made = null; return; }       // (wanted meanwhile, and read on the spot)
+                if (made == null) { made = new ModelData { parts = new ModelData.Part[raw.parts.Length] }; madeN = 0; madeW = new Vector3[raw.parts.Length]; }
+                if (madeN < raw.parts.Length) { Make(made, raw, madeN++, madeW, reqName); return; }
+                cache[reqName] = made; raw = null; made = null;
+                return;
+            }
+            if (reading != null)
+            {
+                if (!reading.IsCompleted) return;
+                if (reading.IsFaulted) Debug.LogWarning("[Star] model not read ahead: " + reqName + " " + reading.Exception.GetBaseException().Message); else raw = reading.Result;
+                reading = null; return;
+            }
+            if (req != null)
+            {
+                if (!req.isDone) return;
+                var ta = req.asset as TextAsset; req = null;
+                if (ta == null) return;
+                byte[] bytes = ta.bytes;
+                reading = System.Threading.Tasks.Task.Run(() => Read(bytes));
+                return;
+            }
+            while (ahead.Count > 0)
+            {
+                reqName = ahead.Dequeue();
+                if (cache.ContainsKey(reqName)) continue;
+                req = Resources.LoadAsync<TextAsset>("Models/" + reqName);
+                return;
+            }
+        }
+
+        sealed class RawPart { public string name; public int parent, mat; public Vector3 pivot; public Vector3[] v, nr; public Color32[] c; public int[] idx; }
+        sealed class Raw { public RawPart[] parts; }
         static ModelData Parse(byte[] bytes, string name)
+        {
+            var r = Read(bytes); var d = new ModelData { parts = new ModelData.Part[r.parts.Length] }; var world = new Vector3[r.parts.Length];
+            for (int i = 0; i < r.parts.Length; i++) Make(d, r, i, world, name);
+            return d;
+        }
+        static void Make(ModelData d, Raw r, int i, Vector3[] world, string name)
+        {
+            var p = r.parts[i];
+            var m = new Mesh { name = name + "/" + p.name };
+            if (p.v.Length >= 65536) m.indexFormat = IndexFormat.UInt32;
+            m.vertices = p.v; m.normals = p.nr; m.colors32 = p.c; m.triangles = p.idx;
+            m.RecalculateBounds();
+            m.UploadMeshData(true);
+            d.parts[i] = new ModelData.Part { name = p.name, parent = p.parent, mat = p.mat, pivot = p.pivot, mesh = m };
+            world[i] = p.pivot + (p.parent >= 0 ? world[p.parent] : Vector3.zero);
+            if (p.mat == 0 && d.hullV == null && p.v.Length > 4000 && world[i].sqrMagnitude < 1e-4f) { d.hullV = p.v; d.hullI = p.idx; }
+            var wb = new Bounds(m.bounds.center + world[i], m.bounds.size);
+            if (i == 0) d.bounds = wb; else d.bounds.Encapsulate(wb);
+        }
+        static Raw Read(byte[] bytes)
         {
             using (var br = new BinaryReader(new MemoryStream(bytes)))
             {
                 if (br.ReadByte() != 'F' || br.ReadByte() != 'B' || br.ReadByte() != 'L' || br.ReadByte() != 'M') throw new System.Exception("bad magic");
                 br.ReadUInt16();
                 int n = br.ReadUInt16();
-                var d = new ModelData { parts = new ModelData.Part[n] };
-                bool first = true;
-                var world = new Vector3[n];
+                var d = new Raw { parts = new RawPart[n] };
                 for (int i = 0; i < n; i++)
                 {
                     int len = br.ReadByte();
@@ -150,16 +222,7 @@ namespace Star
                     var idx = new int[ic];
                     if (vc < 65536) for (int k = 0; k < ic; k++) idx[k] = br.ReadUInt16();
                     else for (int k = 0; k < ic; k++) idx[k] = (int)br.ReadUInt32();
-                    var m = new Mesh { name = name + "/" + pn };
-                    if (vc >= 65536) m.indexFormat = IndexFormat.UInt32;
-                    m.vertices = v; m.normals = nr; m.colors32 = c; m.triangles = idx;
-                    m.RecalculateBounds();
-                    m.UploadMeshData(true);
-                    d.parts[i] = new ModelData.Part { name = pn, parent = parent, mat = mat, pivot = pivot, mesh = m };
-                    world[i] = pivot + (parent >= 0 ? world[parent] : Vector3.zero);
-                    if (mat == 0 && d.hullV == null && vc > 4000 && world[i].sqrMagnitude < 1e-4f) { d.hullV = v; d.hullI = idx; }
-                    var wb = new Bounds(m.bounds.center + world[i], m.bounds.size);
-                    if (first) { d.bounds = wb; first = false; } else d.bounds.Encapsulate(wb);
+                    d.parts[i] = new RawPart { name = pn, parent = parent, mat = mat, pivot = pivot, v = v, nr = nr, c = c, idx = idx };
                 }
                 return d;
             }
@@ -183,8 +246,8 @@ namespace Star
                 ts[i] = t;
                 g.AddComponent<MeshFilter>().sharedMesh = p.mesh;
                 var r = g.AddComponent<MeshRenderer>();
-                r.sharedMaterial = p.mat == 1 ? mats.dark : p.mat == 2 ? mats.glow : p.mat == 3 ? mats.glass : mats.hull;
-                r.shadowCastingMode = (p.mat == 2 || !shadows) ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                r.sharedMaterial = p.mat == 1 ? mats.dark : p.mat == 2 ? mats.glow : p.mat == 3 ? mats.glass : p.mat == 4 ? Mats.Wire : mats.hull;
+                r.shadowCastingMode = (p.mat == 2 || p.mat == 4 || !shadows || (p.mat == 3 && mats.glass != null && mats.glass.renderQueue > 2900)) ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 r.lightProbeUsage = LightProbeUsage.Off;
                 r.reflectionProbeUsage = ReflectionProbeUsage.Off;
                 inst.renderers.Add(r);

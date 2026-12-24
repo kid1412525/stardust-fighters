@@ -1,6 +1,8 @@
 // Headless battle simulation: real Game/Battle/AutoTest bot + real SmallCraft/Shots against fake UI/Fx/Audio.
 // One mission per process. Args are forwarded to AutoTest (-mission, -mode, -nobot, -god …) plus:
 //   -maxtime <s>   stop after this much game time (default 1500)     -dt <s>  fixed frame time (default 1/30)
+//   -seed <n>      another course of the same battle                 -upg <n> as many upgrades picked at random, as in a campaign
+//   -radio         print what is said over the radio
 // Build + run: Tools/check/sim_battle/run.sh -mission 0 -mode both -duration 700
 using System;
 using System.Collections.Generic;
@@ -9,6 +11,13 @@ using UnityEngine;
 using Star;
 using Debug = UnityEngine.Debug;
 
+namespace Star
+{
+    public static class Hands { public static bool On => false; public static void Init(int part) { } public static void Tick(float udt) { } }      // (needs real devices)
+    public static class Gfx { public static float RenderScale => 1f; }
+    public static class Warm { public static int Known => 0; }
+    public static class Prompt { public static bool Pad => false; public static bool WasPad; }
+}
 namespace StarSim
 {
     static class S
@@ -38,6 +47,11 @@ namespace StarSim
         }
         public void MissileImpact(Vector3 pos, MissileKind kind, bool shield, Ship victim) { MissileImpacts++; }
         public void Explosion(Vector3 pos, float size, Team team) { Explosions++; if (Bad(pos) || !(size > 0f)) S.Issue("fx-explosion", size.ToString()); }
+        public int Bursts, Jumps;
+        public void FlakBurst(Vector3 pos, Team team) { Bursts++; if (Bad(pos)) S.Issue("fx-nan", "flak burst"); }
+        public int Sans;
+        public void SanshikiBurst(Vector3 pos, Vector3 dir, float reach, Team team) { Sans++; if (Bad(pos) || Bad(dir)) S.Issue("fx-nan", "sanshiki"); }
+        public void CraftJump(Vector3 pos, Vector3 dir, Team team) { Jumps++; if (Bad(pos) || Bad(dir)) S.Issue("fx-nan", "jump"); }
         public void Shake(float amount) { Shakes++; if (float.IsNaN(amount)) S.Issue("fx-nan", "shake"); }
         public void HitStop(float seconds) { }
         public void SlowMo(float scale, float seconds) { SlowMos++; slowScale = scale; slowUntil = Sim.RealT + seconds; }
@@ -59,7 +73,7 @@ namespace StarSim
             if (view == null || view.best == null || view.missionNames == null || view.missionNames.Length != Tables.Missions || view.settings == null) S.Issue("ui-title", "bad view");
         }
         public void HideTitle() { }
-        public void ShowBriefing(BriefingView view, Action onLaunch) { Briefings++; if (view == null || view.lines == null || view.name == null) S.Issue("ui-briefing", "bad view"); }
+        public void ShowBriefing(BriefingView view, Action onLaunch, Action onBack) { Briefings++; if (view == null || view.lines == null || view.name == null) S.Issue("ui-briefing", "bad view"); }
         public void SetHudVisible(bool visible) { }
         public void UpdateHud(HudState s)
         {
@@ -80,7 +94,7 @@ namespace StarSim
         public void ShowPause(PauseView view, Action onResume, Action onAbandon, Action<Settings> onSettings) { Pauses++; }
         public void HidePause() { }
         public void ShowResult(ResultView view, Action onClose) { Results++; lastResult = view; }
-        public void Banner(string title, string subtitle, float seconds = 2.6f) { Banners++; if (title == null) S.Issue("ui-banner", "null"); }
+        public void Banner(string title, string subtitle, float seconds = 2.6f, bool alarm = false) { Banners++; if (title == null) S.Issue("ui-banner", "null"); }
         public void Toast(string text) { Toasts++; }
         public void Hint(string textOrNull)
         {
@@ -98,6 +112,9 @@ namespace StarSim
             if (line.Contains("{0}") || speaker.Contains("{0}")) S.Issue("ui-radio-format", line);
             radioLog.Add("[" + G.Time.ToString("F0") + "] " + speaker + "：" + line);
         }
+        public int Hits, Kills, Majors; public readonly List<string> Notes = new List<string>();
+        public void HitMark(HitKind kind) { Hits++; }
+        public void KillNote(string text, int score, bool major) { Kills++; if (major) { Majors++; Notes.Add("[" + G.Time.ToString("F0") + "] " + text + " +" + score); } if (string.IsNullOrEmpty(text)) S.Issue("ui-note", "empty"); }
         public void Fade(Action onCovered, Action onDone) { Fades++; onCovered?.Invoke(); onDone?.Invoke(); }
     }
 
@@ -105,7 +122,7 @@ namespace StarSim
     {
         static readonly HashSet<string> LogicSfx = new HashSet<string> {
             Snd.PlayerHit, Snd.PlayerShieldHit, Snd.ShieldDown, Snd.Alarm, Snd.LockTick, Snd.LockOn, Snd.MissileWarning, Snd.Boost, Snd.Dodge,
-            Snd.Catapult, Snd.Dock, Snd.SquadOrder, Snd.TargetMark, Snd.Denied, Snd.SalvoReady, Snd.RadioIn, Snd.Banner, Snd.KillConfirm };
+            Snd.Catapult, Snd.BayReady, Snd.Dock, Snd.SquadOrder, Snd.TargetMark, Snd.Denied, Snd.SalvoReady, Snd.RadioIn, Snd.Banner, Snd.KillConfirm, Snd.ShellChange, Snd.Telegraph };
         public int Count;
         public readonly Dictionary<string, int> ByName = new Dictionary<string, int>();
         public readonly List<MusicState> MusicLog = new List<MusicState>();
@@ -136,6 +153,7 @@ namespace StarSim
         public DamageProxy(IBattle b) { inner = b; }
         public Ship Focus(Team team) => inner.Focus(team);
         public void CraftDocked(Ship craft) => inner.CraftDocked(craft);
+        public void StrikeSub(Ship victim, Vector3 hitPos, Vector3 dir, float amount, int sub, bool torpedo, Ship attacker) => inner.StrikeSub(victim, hitPos, dir, amount, sub, torpedo, attacker);
         public bool Damage(Ship v, float amount, Vector3 hitPos, bool torpedo, Ship attacker)
         {
             float before = v != null ? v.hull + v.shield : 0f;
@@ -153,6 +171,43 @@ namespace StarSim
             string s = (team == 0 ? "vsBlueCaps" : "vsRedCaps") + " total=" + tot.ToString("F0");
             for (int k = 0; k < 4; k++) s += " " + Kinds[k] + "=" + (tot > 0f ? Eff[team, k] / tot * 100f : 0f).ToString("F0") + "%";
             return s;
+        }
+    }
+
+    /// <summary>How busy the sky is around the player's fighter (the point of flying it).</summary>
+    static class Dogfight
+    {
+        static float time, emptyT, lonelyT, nearSum, blueSum, redAll, blueAll, nearestSum, deathsT0, behindT, worstEmpty, curEmpty, near200, near400, wing1, wing2;
+        static int n;
+        public static void Sample(float dt)
+        {
+            Ship p = G.W.player;
+            if (G.W.mode != PlayerMode.Fighter || p == null || p.capital || !p.alive) { curEmpty = 0f; return; }
+            int red = 0, blue = 0, ra = 0, ba = 0; float nearest = 9999f; bool chased = false, a200 = false, a400 = false;
+            for (int i = 0; i < G.W.ships.Count; i++)
+            {
+                Ship s = G.W.ships[i];
+                if (s.capital || !s.alive || s == p || s.spawn01 < 0.5f) continue;
+                float d = (s.pos - p.pos).magnitude;
+                if (s.team == Team.Red) { ra++; if (d < 2000f) red++; if (d < nearest) nearest = d; if (s.target == p) chased = true; if (d < 400f && Vector3.Dot(s.pos - p.pos, p.Forward) > 0.82f * d) { a400 = true; if (d < 200f) a200 = true; } }
+                else { ba++; if (d < 2000f) blue++; }
+            }
+            time += dt; n++;
+            if (ra == 0) emptyT += dt;
+            if (red == 0) { lonelyT += dt; curEmpty += dt; if (curEmpty > worstEmpty) worstEmpty = curEmpty; } else curEmpty = 0f;
+            if (chased) behindT += dt;
+            if (a200) near200 += dt; if (a400) near400 += dt;
+            int wi = G.Craft is SmallCraft sc ? sc.WingsIn : 0; if (wi > 0) wing1 += dt; if (wi > 1) wing2 += dt;
+            nearSum += red; blueSum += blue; redAll += ra; blueAll += ba; nearestSum += Mathf.Min(nearest, 6000f);
+        }
+        public static void Report(Battle b)
+        {
+            if (n == 0) return;
+            Console.WriteLine("SIM dogfight fighterTime=" + time.ToString("F0") + "s noRedAnywhere=" + (emptyT / time * 100f).ToString("F0") + "% noRedWithin2km=" + (lonelyT / time * 100f).ToString("F0") +
+                "% longestEmpty=" + worstEmpty.ToString("F0") + "s avgRed2km=" + (nearSum / n).ToString("F1") + " avgBlue2km=" + (blueSum / n).ToString("F1") + " avgRedAll=" + (redAll / n).ToString("F1") +
+                " avgBlueAll=" + (blueAll / n).ToString("F1") + " avgNearest=" + (nearestSum / n).ToString("F0") + "m chased=" + (behindT / time * 100f).ToString("F0") + "% killsPerMin=" +
+                (b.PlayerKills / Mathf.Max(0.1f, time / 60f)).ToString("F1") + " deaths=" + b.PlayerCraftDeaths);
+            if (G.Craft is SmallCraft c) Console.WriteLine("SIM company redAhead<200m=" + (near200 / time * 100f).ToString("F0") + "% redAhead<400m=" + (near400 / time * 100f).ToString("F0") + "% oneWing=" + (wing1 / time * 100f).ToString("F0") + "% bothWings=" + (wing2 / time * 100f).ToString("F0") + "% crossings=" + c.crossings + " flybys=" + c.flybys + " joins=" + c.wingKeeps + " crashes=" + c.crashes);
         }
     }
 
@@ -200,6 +255,15 @@ namespace StarSim
             G.Craft = new SmallCraft();
             G.Game = new Game();
             G.Game.Init();
+            // -seed <n>: another course of the same battle; -upg <n>: that many upgrades picked at random, as in a campaign
+            int seed = 0, upg = 0;
+            for (int i = 0; i < args.Length - 1; i++) { if (args[i] == "-seed") int.TryParse(args[i + 1], out seed); if (args[i] == "-upg") int.TryParse(args[i + 1], out upg); }
+            if (seed != 0) for (int i = 0; i < Tables.Missions; i++) Missions.Get(i).seed += 7919 * seed;
+            if (upg > 0 && G.Save is Save sv)
+            {
+                var pick = new Rng(31337 + 977 * seed);
+                for (int i = 0; i < upg; i++) { var offer = Upgrades.Offer(sv.Data.picks, pick); sv.AddPick(offer[pick.Range(0, offer.Count)].id); }
+            }
             var proxy = new DamageProxy(G.Battle);
             G.Battle = proxy;
             AutoTest.Init();
@@ -243,6 +307,7 @@ namespace StarSim
                     Ship f = G.W.flagship;
                     if (f != null) flagMin = Mathf.Min(flagMin, f.hull / f.maxHull);
                     if ((frame % 3) == 0) CheckWorld(b, ref overlapFrames, ref minClear, ref outOfArena, ref turretsTotal);
+                    Dogfight.Sample(dt * G.TimeScale);
                 }
                 if (campaign || screensOnly)
                 {
@@ -284,6 +349,9 @@ namespace StarSim
             if (campaign || screensOnly)
                 Console.WriteLine("SIM flow results=" + resultsSeen + " titles=" + ui.Titles + " briefings=" + ui.Briefings + " choices=" + ui.Choices + " resultsUi=" + ui.Results +
                     " pauses=" + ui.Pauses + " fades=" + ui.Fades + " shots=" + ScreenCapture.Shots + " states=" + string.Join(" ", campaignLog));
+            Dogfight.Report(bb);
+            Console.WriteLine("SIM air flightsRed=" + bb.FlightsRed + " flightsBlue=" + bb.FlightsBlue + " jumps=" + fx.Jumps + " flakBursts=" + fx.Bursts + " hits=" + ui.Hits + " kills=" + ui.Kills +
+                " subsWrecked=" + bb.SubsWrecked + " byPlayer=" + bb.SubsByPlayer + " notes=" + string.Join(" | ", ui.Notes));
             foreach (var kv in S.Issues) Console.WriteLine("SIM issue " + kv.Key + " x" + kv.Value);
             foreach (var s in S.Samples) Console.WriteLine("SIM sample " + s);
             if (verboseRadio)

@@ -24,6 +24,7 @@ namespace UnityEngine
         public static Vector2 operator /(Vector2 a, float d) => new Vector2(a.x / d, a.y / d);
         public static float Dot(Vector2 a, Vector2 b) => a.x * b.x + a.y * b.y;
         public static float Distance(Vector2 a, Vector2 b) => (a - b).magnitude;
+        public static Vector2 ClampMagnitude(Vector2 v, float m) { float l = v.magnitude; return l > m ? v * (m / l) : v; }
         public static Vector2 Lerp(Vector2 a, Vector2 b, float t) { t = Mathf.Clamp01(t); return a + (b - a) * t; }
         public override string ToString() => "(" + x.ToString("F2") + ", " + y.ToString("F2") + ")";
     }
@@ -251,7 +252,7 @@ namespace UnityEngine
         public static Color operator *(Color c, float f) => new Color(c.r * f, c.g * f, c.b * f, c.a * f);
     }
 
-    public class Transform { public Vector3 position; public Quaternion rotation = Quaternion.identity; }
+    public class Transform { public Vector3 position; public Quaternion rotation = Quaternion.identity; public Vector3 forward => rotation * Vector3.forward; public Vector3 up => rotation * Vector3.up; public Vector3 right => rotation * Vector3.right; }
     public class Camera { public Transform transform = new Transform(); }
 
     public static class Mathf
@@ -328,12 +329,15 @@ namespace UnityEngine
         public delegate void LogCallback(string condition, string stackTrace, LogType type);
         public static event LogCallback logMessageReceived;
         public static string persistentDataPath => System.IO.Path.Combine(System.IO.Path.GetTempPath(), "stardust_sim");
-        public static bool QuitCalled;
+        public static bool QuitCalled; public static bool isFocused => true;
         public static void Quit() { QuitCalled = true; }
         internal static void Raise(string c, LogType t) { logMessageReceived?.Invoke(c, "", t); }
     }
 
-    public static class Time { public static int captureFramerate; }
+    public static class Time { public static int captureFramerate; public static float deltaTime = 1f / 30f, unscaledTime, time; }
+
+    public struct FrameTiming { public double cpuFrameTime, cpuMainThreadFrameTime, cpuMainThreadPresentWaitTime, cpuRenderThreadFrameTime, gpuFrameTime; }
+    public static class FrameTimingManager { public static void CaptureFrameTimings() { } public static uint GetLatestTimings(uint n, FrameTiming[] into) => 0; }
 
     public static class ScreenCapture { public static int Shots; public static void CaptureScreenshot(string path) { Shots++; } }
 
@@ -349,6 +353,7 @@ namespace UnityEngine.InputSystem
 {
     namespace Controls
     {
+        public class DpadControl { public ButtonControl up, down, left, right; }
         public class ButtonControl { public bool isPressed => false; public bool wasPressedThisFrame => false; public bool wasReleasedThisFrame => false; public float ReadValue() => 0f; }
         public class KeyControl : ButtonControl { }
         public class Vector2Control { public Vector2 ReadValue() => default; }
@@ -371,6 +376,7 @@ namespace UnityEngine.InputSystem
     {
         public static Gamepad current => null;
         public Controls.StickControl leftStick, rightStick;
-        public Controls.ButtonControl buttonSouth, buttonEast, buttonWest, buttonNorth, leftShoulder, rightShoulder, leftTrigger, rightTrigger, startButton, selectButton;
+        public Controls.DpadControl dpad;
+        public Controls.ButtonControl buttonSouth, buttonEast, buttonWest, buttonNorth, leftShoulder, rightShoulder, leftTrigger, rightTrigger, startButton, selectButton, leftStickButton, rightStickButton;
     }
 }
